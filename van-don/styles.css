@@ -582,13 +582,14 @@ a.nav-item{text-decoration:none;color:inherit;box-sizing:border-box;}
 .data-table .cell-desc,.data-table .col-note{font-size:12px;}
 .data-table .cell-input{height:30px;font-size:12px;}
 .data-table .import-cell-input{padding:5px 7px;font-size:12px;}
-/* Bảng Đơn Hàng (14 cột): tiêu đề + địa danh được xuống dòng để vừa nhiều cỡ
-   màn hình */
+/* Bảng Đơn Hàng (17 cột): tiêu đề + dữ liệu nằm 1 dòng, bảng rộng hơn màn hình
+   thì kéo thanh trượt ngang; chỉ cột Ghi Chú xuống dòng */
 #viewOrders{padding-left:16px;padding-right:16px;}
-#ordersTable thead th{padding:9px 7px;white-space:normal;vertical-align:middle;}
+#ordersTable thead th{padding:9px 7px;vertical-align:middle;}
 #ordersTable .th-flex{gap:2px;}
 #ordersTable tbody td{padding:8px 7px;}
-#ordersTable tbody td.cell-route{white-space:normal;min-width:76px;}
+/* Ghi chú: cột rộng theo nội dung, tối đa 280px thì xuống dòng; luôn hiện đủ chữ */
+#ordersTable .note-text{width:max-content;max-width:280px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;color:var(--color-text-muted);}
 /* Form: tiêu đề phẳng, nhãn nhỏ như bên Lương */
 .modal{border-radius:14px;}
 .modal-header{border-bottom:none;padding:22px 24px 6px;}

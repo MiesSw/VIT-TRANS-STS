@@ -1,7 +1,7 @@
 {
-  "version": "2026.11.30-1359",
-  "message": "Don hang: tach cot Tuyen Duong thanh 4 cot phuong/xa va tinh/thanh gui, nhan; thu nho chu cac bang Van don de vua man hinh",
-  "publishedAt": "2026-11-30T06:59:25.225Z",
+  "version": "2026.11.30-1456",
+  "message": "Don hang: tach cot Cuoc mua, Phat sinh mua, Cuoc ban, Phat sinh ban; them cot Ghi chu; tieu de can trai, bang keo ngang; dua Nhap Excel vao menu Them moi (Tao don le / Nhap Excel)",
+  "publishedAt": "2026-11-30T07:56:00.859Z",
   "files": [
     {
       "path": "app.js",
@@ -25,15 +25,15 @@
     },
     {
       "path": "van-don/index.html",
-      "sha256": "96912221932577cd5c57e42dffb4169e0b15d585198f7f2f76b83ec959b784f7"
+      "sha256": "ef23c8a4563001b79c7d3d4c0106a791ad1a45e80c7fb41323f75962127e0efc"
     },
     {
       "path": "van-don/script.js",
-      "sha256": "47fc2c0e8bca8628d026782af8e09630cac62555e559ebcd1cf36d2a1acb0963"
+      "sha256": "54ccff9c0c1a94aebbf80efee118b89472510cde10c2dd3c81b4116c758f2e7f"
     },
     {
       "path": "van-don/styles.css",
-      "sha256": "c9e1f242b8764c3d4c58a7c40b9bf0d86d2b8164ea43c5b6dc394841e756d080"
+      "sha256": "feba5dbcb6ee35afbfc8c1fa79ef94dc91a91cd703cdf7dac7a6d629c017bc34"
     },
     {
       "path": "van-don/vittrans.png",

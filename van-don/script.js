@@ -603,7 +603,7 @@ function updateConnStatusUI() {
 function ordersEmptyMessage() {
   if (state.loading) return 'Đang tải dữ liệu từ Supabase…';
   if (state.useSupabase && state.cloudOnline === false) return 'Chưa tải được dữ liệu từ Supabase — đang tự thử lại…';
-  return 'Chưa có đơn hàng nào. Nhấn "+ Tạo Đơn Hàng" để bắt đầu.';
+  return 'Chưa có đơn hàng nào. Bấm "+ Thêm mới" để bắt đầu.';
 }
 
 /* ============================================================
@@ -2917,9 +2917,12 @@ function renderOrdersTable(orders) {
       <td class="cell-muted">${escHtml(o.bks||'—')}</td>
       <td class="cell-muted">${escHtml(ntMaDisplay)}</td>
       <td class="cell-muted">${o.tai_trong_xe ? Number(o.tai_trong_xe).toLocaleString('vi-VN') + ' tấn' : '—'}</td>
-      <td class="text-right">${formatCurrency(o.tong_mua)}</td>
-      <td class="text-right">${formatCurrency(o.tong_ban)}</td>
+      <td class="text-right">${formatCurrency(o.cuoc_mua)}</td>
+      <td class="text-right">${formatCurrency(o.phat_sinh_mua)}</td>
+      <td class="text-right">${formatCurrency(o.cuoc_ban)}</td>
+      <td class="text-right">${formatCurrency(o.phat_sinh_ban)}</td>
       <td class="text-right">${profitBadge}</td>
+      <td><div class="note-text">${escHtml(o.ghi_chu||'—')}</div></td>
       <td class="row-actions"><div class="actions-inner">
         ${canEdit ? `<button class="btn-icon-sm" data-edit-o="${o.id}" title="Sửa">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
@@ -3775,8 +3778,8 @@ function activateContractorSubpanel(btn) {
   syncAddMenu();
 }
 
-// Menu "+ Thêm mới" chỉ xổ ra các mục tạo mới của trang/tab đang xem (Đơn Hàng → Tạo Đơn Hàng,
-// Khách Hàng → Thêm Khách Hàng, ...). Gắn data-scope cho mục mới để nó hiện đúng trang.
+// Menu "+ Thêm mới" chỉ xổ ra các mục tạo mới của trang/tab đang xem (Đơn Hàng → Tạo Đơn Lẻ +
+// Nhập Excel, Khách Hàng → Thêm Khách Hàng, ...). Gắn data-scope cho mục mới để nó hiện đúng trang.
 function currentAddScope() {
   if (state.currentView !== 'contractors') return state.currentView;
   const active = document.querySelector('#viewContractors .panel.active');
@@ -4045,7 +4048,7 @@ function bindEvents() {
     }
   });
 
-  // Menu tài liệu (Nhập/Xuất Excel, CSV, Báo cáo, Đổi mẫu) gộp trong 1 nút tròn
+  // Menu tài liệu (Xuất CSV, Báo cáo, Bảng kê, Đổi mẫu) gộp trong 1 nút tròn
   document.getElementById('btnDocMenuToggle').onclick = e => {
     e.stopPropagation();
     document.getElementById('docMenuDropdown').classList.toggle('open');

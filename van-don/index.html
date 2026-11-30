@@ -181,14 +181,10 @@
           <button class="btn btn-ghost" id="btnClearFilters">Xóa lọc</button>
           <input type="file" id="importFileInput" accept=".xlsx,.xls,.csv" style="display:none;">
           <div class="doc-menu" id="docMenu">
-            <button class="btn-icon-circle" id="btnDocMenuToggle" type="button" title="Nhập/Xuất Excel, CSV, Báo cáo, Đổi mẫu">
+            <button class="btn-icon-circle" id="btnDocMenuToggle" type="button" title="Xuất CSV, Báo cáo, Bảng kê, Đổi mẫu">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="16" y2="17"></line><line x1="8" y1="9" x2="10" y2="9"></line></svg>
             </button>
             <div class="doc-menu-dropdown" id="docMenuDropdown">
-              <button class="doc-menu-item" id="btnImportExcel" data-perm="orders.create">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-                Nhập Excel
-              </button>
               <button class="doc-menu-item" id="btnExportCsv" data-perm="orders.export">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                 Xuất CSV
@@ -332,7 +328,11 @@
           <div class="doc-menu-dropdown" id="addMenuDropdown">
             <button class="doc-menu-item" id="btnNewOrder" data-perm="orders.create" data-scope="orders">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 2h6a1 1 0 0 1 1 1v2H8V3a1 1 0 0 1 1-1z"></path><rect x="4" y="4" width="16" height="18" rx="2"></rect><line x1="8" y1="11" x2="16" y2="11"></line><line x1="8" y1="15" x2="16" y2="15"></line></svg>
-              Tạo Đơn Hàng
+              Tạo Đơn Lẻ
+            </button>
+            <button class="doc-menu-item" id="btnImportExcel" data-perm="orders.create" data-scope="orders" title="Tạo nhiều đơn hàng cùng lúc từ file Excel/CSV">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+              Nhập Excel
             </button>
             <button class="doc-menu-item" id="btnOpenNewCustomer" data-perm="customers.create" data-scope="customers">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
@@ -445,10 +445,13 @@
             <th><span class="th-flex">BKS<button class="th-filter-btn" data-filter-col="bks" title="Lọc theo BKS"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg></button></span></th>
             <th><span class="th-flex">Nhà Thầu<button class="th-filter-btn" data-filter-col="nha_thau" title="Lọc theo Nhà Thầu"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg></button></span></th>
             <th><span class="th-flex">Tải Trọng Xe<button class="th-filter-btn" data-filter-col="tai_trong_xe" title="Lọc theo Tải Trọng Xe"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg></button></span></th>
-            <th class="text-right">Tổng Mua</th>
-            <th class="text-right">Tổng Bán</th>
-            <th class="text-right">Lợi Nhuận</th>
-            <th class="text-center">Thao Tác</th>
+            <th>Cước Mua</th>
+            <th>Phát Sinh Mua</th>
+            <th>Cước Bán</th>
+            <th>Phát Sinh Bán</th>
+            <th>Lợi Nhuận</th>
+            <th>Ghi Chú</th>
+            <th>Thao Tác</th>
           </tr>
         </thead>
         <tbody id="ordersTableBody"></tbody>
@@ -456,7 +459,7 @@
     </div>
     <div class="empty-state" id="ordersEmptyState">
       <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="3" width="15" height="13" rx="2"></rect><path d="M16 8h4l3 3v5h-7V8z"></path><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
-      <p>Chưa có đơn hàng nào. Nhấn "+ Tạo Đơn Hàng" để bắt đầu.</p>
+      <p>Chưa có đơn hàng nào. Bấm "+ Thêm mới" để bắt đầu.</p>
     </div>
   </section>
   </div>
