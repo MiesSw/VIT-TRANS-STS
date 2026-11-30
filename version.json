@@ -1,7 +1,7 @@
 {
-  "version": "2026.11.19-0826",
-  "message": "Sua loi thong bao Failed to fetch khong tu bien mat khi co mang lai",
-  "publishedAt": "2026-11-19T01:26:11.846Z",
+  "version": "2026.11.30-1359",
+  "message": "Don hang: tach cot Tuyen Duong thanh 4 cot phuong/xa va tinh/thanh gui, nhan; thu nho chu cac bang Van don de vua man hinh",
+  "publishedAt": "2026-11-30T06:59:25.225Z",
   "files": [
     {
       "path": "app.js",
@@ -25,15 +25,15 @@
     },
     {
       "path": "van-don/index.html",
-      "sha256": "44681f6c89e1265c7bac5eeb309cedc50c3f5cca8215301b486728c3567e2824"
+      "sha256": "96912221932577cd5c57e42dffb4169e0b15d585198f7f2f76b83ec959b784f7"
     },
     {
       "path": "van-don/script.js",
-      "sha256": "b4264cba4fca28fa7bde736c377f56cfd75921b2f1c0f06a21ab02fcd52c2eae"
+      "sha256": "47fc2c0e8bca8628d026782af8e09630cac62555e559ebcd1cf36d2a1acb0963"
     },
     {
       "path": "van-don/styles.css",
-      "sha256": "97e01ca50610544c0411ff9e50ac3e5bfb53906b24c488a7fdf06dd4589c816c"
+      "sha256": "c9e1f242b8764c3d4c58a7c40b9bf0d86d2b8164ea43c5b6dc394841e756d080"
     },
     {
       "path": "van-don/vittrans.png",

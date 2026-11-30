@@ -128,7 +128,7 @@ button,input,select,textarea{font-family:inherit;}
 .table-card{padding:0;overflow:hidden;}
 .table-scroll{overflow-x:auto;}
 .data-table{width:100%;border-collapse:collapse;min-width:1000px;}
-.data-table thead th{background:var(--thead-bg);color:var(--thead-ink);font-size:12.5px;font-weight:600;text-transform:none;letter-spacing:0;text-align:left;padding:13px 16px;white-space:nowrap;border-bottom:1px solid var(--thead-border);border-right:1px solid var(--thead-border);}
+.data-table thead th{background:var(--thead-bg);color:var(--thead-ink);font-size:11.5px;font-weight:600;text-transform:none;letter-spacing:0;text-align:left;padding:9px 8px;white-space:nowrap;border-bottom:1px solid var(--thead-border);border-right:1px solid var(--thead-border);}
 .data-table thead th:last-child{border-right:none;}
 .th-flex{display:flex;align-items:center;justify-content:space-between;gap:6px;}
 .th-filter-btn{background:transparent;border:none;padding:2px;margin:0;cursor:pointer;color:rgba(30,66,117,.55);display:inline-flex;flex-shrink:0;border-radius:4px;}
@@ -166,7 +166,7 @@ button,input,select,textarea{font-family:inherit;}
 .col-filter-item-indent .col-filter-item-label{padding-left:18px;}
 .col-filter-actions{display:flex;justify-content:flex-end;gap:8px;padding:8px;border-top:1px solid var(--color-border-soft);}
 .col-filter-actions .btn{padding:7px 14px;font-size:12.5px;white-space:nowrap;}
-.data-table tbody td{padding:13px 16px;font-size:13.5px;color:var(--color-text-body);border-bottom:1px solid var(--color-border-soft);border-right:1px solid var(--color-border-soft);vertical-align:middle;}
+.data-table tbody td{padding:8px 8px;font-size:12px;color:var(--color-text-body);border-bottom:1px solid var(--color-border-soft);border-right:1px solid var(--color-border-soft);vertical-align:middle;}
 .data-table tbody td:last-child{border-right:none;}
 .data-table tbody tr:last-child td{border-bottom:none;}
 .data-table tbody tr{transition:background .12s ease;}
@@ -174,11 +174,11 @@ button,input,select,textarea{font-family:inherit;}
 .text-right{text-align:right!important;}
 .text-center{text-align:center!important;}
 .cell-bill{font-weight:700;color:var(--color-primary);font-family:var(--font-display);}
-.cell-code{font-weight:600;color:var(--color-text);background:var(--color-primary-light);padding:4px 10px;border-radius:var(--radius-pill);font-size:12.5px;display:inline-block;}
-.cell-route{color:var(--color-text-muted);font-size:12.5px;}
+.cell-code{font-weight:600;color:var(--color-text);background:var(--color-primary-light);padding:3px 8px;border-radius:var(--radius-pill);font-size:11.5px;display:inline-block;}
+.cell-route{color:var(--color-text-muted);font-size:12px;}
 .cell-muted{color:var(--color-text-muted);}
-.cell-note{max-width:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--color-text-muted);font-size:13px;}
-.profit-badge{display:inline-block;padding:5px 12px;border-radius:var(--radius-pill);font-weight:700;font-size:13px;}
+.cell-note{max-width:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--color-text-muted);font-size:12px;}
+.profit-badge{display:inline-block;padding:3px 7px;border-radius:var(--radius-pill);font-weight:700;font-size:11.5px;}
 .profit-badge.pos{background:var(--color-accent-green-light);color:var(--color-accent-green);}
 .profit-badge.neg{background:var(--color-accent-red-light);color:var(--color-accent-red);}
 .row-actions{text-align:center;}
@@ -575,6 +575,20 @@ a.nav-item{text-decoration:none;color:inherit;box-sizing:border-box;}
 /* Bảng: chữ số tiền không xuống dòng */
 .data-table tbody td{white-space:nowrap;}
 .data-table tbody td.cell-wrap,.data-table tbody td[data-wrap]{white-space:normal;}
+/* Mọi bảng: nút, nhãn và ô nhập trong bảng thu nhỏ theo cỡ chữ */
+.data-table .btn-icon-sm{width:28px;height:28px;}
+.data-table .actions-inner{gap:4px;}
+.data-table .status-badge{font-size:11.5px;padding:3px 9px;}
+.data-table .cell-desc,.data-table .col-note{font-size:12px;}
+.data-table .cell-input{height:30px;font-size:12px;}
+.data-table .import-cell-input{padding:5px 7px;font-size:12px;}
+/* Bảng Đơn Hàng (14 cột): tiêu đề + địa danh được xuống dòng để vừa nhiều cỡ
+   màn hình */
+#viewOrders{padding-left:16px;padding-right:16px;}
+#ordersTable thead th{padding:9px 7px;white-space:normal;vertical-align:middle;}
+#ordersTable .th-flex{gap:2px;}
+#ordersTable tbody td{padding:8px 7px;}
+#ordersTable tbody td.cell-route{white-space:normal;min-width:76px;}
 /* Form: tiêu đề phẳng, nhãn nhỏ như bên Lương */
 .modal{border-radius:14px;}
 .modal-header{border-bottom:none;padding:22px 24px 6px;}

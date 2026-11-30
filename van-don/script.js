@@ -2562,7 +2562,10 @@ const ORDER_FILTER_COLUMNS = {
     const kh = customerById(o.khach_hang_id);
     return (kh && kh.ma_kh) ? kh.ma_kh : (o.khach_hang_name || '—');
   } },
-  tuyen_duong: { label: 'Tuyến Đường', get: o => `${o.tinh_gui || '?'} → ${o.tinh_nhan || '?'}` },
+  phuong_gui: { label: 'Phường/Xã Gửi', get: o => o.phuong_gui || '—' },
+  tinh_gui: { label: 'Tỉnh/Thành Gửi', get: o => o.tinh_gui || '—' },
+  phuong_nhan: { label: 'Phường/Xã Nhận', get: o => o.phuong_nhan || '—' },
+  tinh_nhan: { label: 'Tỉnh/Thành Nhận', get: o => o.tinh_nhan || '—' },
   bks: { label: 'BKS', get: o => o.bks || '—' },
   nha_thau: { label: 'Nhà Thầu', get: o => o.nha_thau_ma || o.nha_thau_ten || '—' },
   tai_trong_xe: { label: 'Tải Trọng Xe', get: o => o.tai_trong_xe ? (Number(o.tai_trong_xe).toLocaleString('vi-VN') + ' tấn') : '—' }
@@ -2574,7 +2577,7 @@ function getFilteredOrders(excludeColKey) {
   const to = document.getElementById('filterDateTo').value;
   let list = state.orders.filter(o => {
     if (q) {
-      const hay = [o.bill_vit, o.khach_hang_name, o.nha_thau_ten, o.bks, o.tinh_gui, o.tinh_nhan, o.san_pham, o.ghi_chu].join(' ').toLowerCase();
+      const hay = [o.bill_vit, o.khach_hang_name, o.nha_thau_ten, o.bks, o.phuong_gui, o.tinh_gui, o.phuong_nhan, o.tinh_nhan, o.san_pham, o.ghi_chu].join(' ').toLowerCase();
       if (!hay.includes(q)) return false;
     }
     if (from || to) {
@@ -2907,7 +2910,10 @@ function renderOrdersTable(orders) {
       <td class="cell-bill">${escHtml(o.bill_vit)}</td>
       <td class="cell-muted">${o.ngay_giao_hang ? formatDateVN(o.ngay_giao_hang) : '—'}</td>
       <td>${escHtml(khMaDisplay)}</td>
-      <td class="cell-route">${escHtml(o.tinh_gui||'?')} → ${escHtml(o.tinh_nhan||'?')}</td>
+      <td class="cell-route">${escHtml(o.phuong_gui||'—')}</td>
+      <td class="cell-route">${escHtml(o.tinh_gui||'—')}</td>
+      <td class="cell-route">${escHtml(o.phuong_nhan||'—')}</td>
+      <td class="cell-route">${escHtml(o.tinh_nhan||'—')}</td>
       <td class="cell-muted">${escHtml(o.bks||'—')}</td>
       <td class="cell-muted">${escHtml(ntMaDisplay)}</td>
       <td class="cell-muted">${o.tai_trong_xe ? Number(o.tai_trong_xe).toLocaleString('vi-VN') + ' tấn' : '—'}</td>
