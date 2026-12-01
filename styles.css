@@ -701,6 +701,24 @@ body.ui2{background:var(--page);color:var(--ink);font-family:"Inter",system-ui,-
 .tb-bell-menu-title{font-size:13px;font-weight:700;color:var(--ink-strong);}
 .tb-bell-menu-text{font-size:12.5px;color:var(--ink-muted);margin-top:4px;line-height:1.4;}
 .tb-bell-menu .btn{margin-top:10px;width:100%;}
+.tb-bell-task{margin-top:10px;padding:10px;border:1px solid var(--accent-ring);border-radius:8px;background:var(--accent-soft);font-size:12.5px;line-height:1.4;color:var(--ink-strong);}
+.tb-bell-menu .tb-bell-link{display:block;margin-top:10px;font-size:12.5px;}
+/* Cửa sổ duyệt chuyến trùng điểm */
+.modal .ov-intro{margin:0 0 10px;max-width:900px;}
+.ov-tabs{display:flex;gap:8px;margin:10px 0;}
+.ov-table{min-width:900px;}
+.ov-table td{vertical-align:top;}
+.ov-table .ov-text{min-width:230px;max-width:290px;overflow-wrap:anywhere;}
+/* Màn hình hẹp: bảng kéo ngang, cột Duyệt đứng yên bên phải để luôn bấm được V/X */
+.ov-table tbody td.ov-actions,.ov-table thead th:last-child{position:sticky;right:0;box-shadow:-1px 0 0 var(--border);}
+.ov-table tbody td.ov-actions{background:var(--surface);z-index:1;}
+.ov-table thead th:last-child{z-index:3;}
+.ov-table tbody tr.ov-changed td.ov-actions{background:var(--accent-soft);}
+.ov-table .ov-pick{min-width:38px;font-weight:700;margin-right:6px;}
+.ui2 .ov-table .ov-yes.active,.ov-table .ov-yes.active{background:#16A34A;border-color:#16A34A;color:#fff;}
+.ui2 .ov-table .ov-no.active,.ov-table .ov-no.active{background:#DC2626;border-color:#DC2626;color:#fff;}
+.ov-table tr.ov-changed td{background:var(--accent-soft);}
+.modal-actions .ov-all{margin-right:auto;}
 .tb-sep{width:1px;height:24px;background:var(--border);}
 .tb-user{display:flex;align-items:center;gap:10px;}
 .tb-avatar{width:34px;height:34px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;

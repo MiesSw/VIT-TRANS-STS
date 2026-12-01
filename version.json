@@ -1,11 +1,11 @@
 {
-  "version": "2026.11.30-1456",
-  "message": "Don hang: tach cot Cuoc mua, Phat sinh mua, Cuoc ban, Phat sinh ban; them cot Ghi chu; tieu de can trai, bang keo ngang; dua Nhap Excel vao menu Them moi (Tao don le / Nhap Excel)",
-  "publishedAt": "2026-11-30T07:56:00.859Z",
+  "version": "2026.12.01-1425",
+  "message": "Luong lai xe: duyet V/X chuyen tang cuong trung diem du an khac (mo tu chuong); Van don: bo chu d o so tien",
+  "publishedAt": "2026-12-01T07:25:23.707Z",
   "files": [
     {
       "path": "app.js",
-      "sha256": "24ecee625b374b5cd88231cd5c885ec7eabbc092f80af780df63f4cb183bc742"
+      "sha256": "41668ed9be1c784477a3b1599273d3ca99de33ec494b48833bf8ae19cd830e2a"
     },
     {
       "path": "index.html",
@@ -17,7 +17,7 @@
     },
     {
       "path": "styles.css",
-      "sha256": "3a01b785469cd9bd8c355eafaf84a3caec810b39a40c9d61e13460d3bb49657e"
+      "sha256": "34499c0d42d628de1f9e7fb750280a5e363e7c0ca2ead76ad79a2a2ff6dd968b"
     },
     {
       "path": "update-check.js",
@@ -25,11 +25,11 @@
     },
     {
       "path": "van-don/index.html",
-      "sha256": "ef23c8a4563001b79c7d3d4c0106a791ad1a45e80c7fb41323f75962127e0efc"
+      "sha256": "7fbf863bd94658e547f470a89c77dadc3d9464bc2c7b50c6a339d35c5d456dca"
     },
     {
       "path": "van-don/script.js",
-      "sha256": "54ccff9c0c1a94aebbf80efee118b89472510cde10c2dd3c81b4116c758f2e7f"
+      "sha256": "e0b875825648b48830898fd20d688854ff266166270b276f6850e730da9cdcd9"
     },
     {
       "path": "van-don/styles.css",

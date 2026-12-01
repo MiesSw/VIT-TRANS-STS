@@ -683,7 +683,11 @@ function tripBasePrice(trip){
   if(method === 'km'){
     const cust = customerByCode(trip.project);
     if(!cust) return null;
-    if(surge) return tripSurgeKmPrice(cust, trip);
+    if(surge){
+      // Đã duyệt "trùng điểm" (V) thì lấy mức trùng điểm thay mức cố định
+      const overlap = overlapApprovedPrice(trip);
+      return overlap!==null ? overlap : tripSurgeKmPrice(cust, trip);
+    }
     // Khách "Theo km" có thể cấu hình RIÊNG 1 vài tuyến chạy giá cố định ở
     // "Lương theo tuyến" (VD NTF có 1 tuyến cố định) — chuyến nào ghi
     // đúng Tuyến đường đã cấu hình thì ưu tiên dùng đơn giá tuyến đó, không
@@ -715,6 +719,235 @@ function tripBasePrice(trip){
 function tripUnitPrice(trip){
   if(isZeroRevenueTrip(trip)) return 0;
   return tripBasePrice(trip);
+}
+
+/* ---------------------------- TĂNG CƯỜNG TRÙNG ĐIỂM (01/12/2026) ----------------------------
+   Chuyến tăng cường Ngoại tỉnh (đang hưởng mức cố định, trong ngưỡng km) của khách
+   "Theo km" có nhập "mức trùng điểm" (VD NTF 250.000): nếu CÙNG lái xe, CÙNG ngày
+   có chuyến của dự án khác (không tính Nghỉ/Huỷ) có điểm đi/đến trùng điểm đến của
+   chuyến tăng cường thì phần mềm GỢI Ý, người dùng duyệt V/X (cửa sổ mở từ chuông
+   hoặc danh sách Việc cần xử lý). CHỈ chuyến được duyệt V mới đổi giá — chưa duyệt
+   vẫn tính mức cố định như thường. Kết quả duyệt lưu ngay trên chuyến
+   (trip.overlapReview = {status, sig, matchIds, by, at}) và tự mất hiệu lực khi
+   chuyến đổi ngày/lái xe/khách/điểm đến, hoặc mọi chuyến đối chiếu lúc duyệt không
+   còn trùng nữa — khi đó được gợi ý lại từ đầu. */
+const OVERLAP_FROM = '2026-11-01'; // chuyến trước ngày này không xét, để kỳ cũ không bị đổi số
+// Khoá so sánh địa danh: bỏ dấu, chữ thường, bỏ ký tự thừa ("Thanh Hoá" = "thanh hóa")
+function overlapPlaceKey(s){
+  return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[đĐ]/g,'d')
+    .toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+}
+// Khách có áp dụng quy tắc này không (null = không)
+function overlapCustomerOf(project){
+  const c = customerByCode(project);
+  return (c && c.calcMethod==='km' && c.surgeOverlapAmount!=null && c.surgeOverlapAmount!=='') ? c : null;
+}
+// Chuyến có thuộc diện xét trùng điểm không. hasKm=false: thiếu Số km nên chưa biết
+// có trong ngưỡng hay không — vẫn gợi ý để bổ sung km, nhưng chưa duyệt được.
+function overlapEligible(t){
+  const cust = overlapCustomerOf(t.project);
+  if(!cust || !isSurgeTrip(t) || t.surgeZone!=='outer' || t.status===TRIP_CANCELLED) return null;
+  if(String(t.date||'') < OVERLAP_FROM || !overlapPlaceKey(t.destination)) return null;
+  const st = surgeOuterKmStatus(cust, t);
+  if(st && st.over) return null; // vượt ngưỡng km: tính theo bậc thang km, không đụng tới
+  return { cust, hasKm: !!st };
+}
+// Điểm đi/đến của 1 chuyến đối chiếu — để trống thì lấy điểm đầu/cuối trong tên Tuyến đường
+function overlapPlacesOf(t){
+  let o = String(t.origin||'').trim(), d = String(t.destination||'').trim();
+  if(!o || !d){
+    const route = String(t.route||'');
+    const parts = route.split(route.includes('→') ? /→/ : /\s+[–-]\s+/).map(x=>x.trim()).filter(Boolean);
+    if(parts.length>=2){ o = o || parts[0]; d = d || parts[parts.length-1]; }
+  }
+  const out = [];
+  if(o) out.push({ side:'đi', name:o });
+  if(d) out.push({ side:'đến', name:d });
+  return out;
+}
+// Các chuyến trong "pool" (cùng lái xe + cùng ngày) có điểm trùng điểm đến của t.
+// level: 'exact' = đúng tên; 'near' = tên này chứa tên kia (VD "Kho Best Bắc Ninh" ~ "Bắc Ninh").
+function overlapMatches(t, pool){
+  const dest = overlapPlaceKey(t.destination);
+  if(dest.length<2) return [];
+  const out = [];
+  pool.forEach(o=>{
+    if(o.id===t.id || !o.project || o.project===t.project || o.status===TRIP_CANCELLED || isOffTrip(o)) return;
+    let best = null;
+    overlapPlacesOf(o).forEach(p=>{
+      const k = overlapPlaceKey(p.name);
+      const level = k===dest ? 'exact'
+        : (k.length>=3 && dest.length>=3 && (` ${k} `.includes(` ${dest} `) || ` ${dest} `.includes(` ${k} `))) ? 'near' : '';
+      // Đúng tên được ưu tiên; cùng mức thì giữ điểm đến (xét sau điểm đi)
+      if(level && (!best || level==='exact' || best.level!=='exact')) best = { level, side:p.side, place:p.name };
+    });
+    if(best) out.push({ trip:o, ...best });
+  });
+  return out.sort((a,b)=>(a.level==='exact'?0:1)-(b.level==='exact'?0:1));
+}
+function overlapSig(t){ return [t.date, t.driverCode, t.project, overlapPlaceKey(t.destination)].join('|'); }
+// Kết quả duyệt CÒN hiệu lực: 'approved' | 'rejected' | '' (chờ duyệt)
+function overlapDecision(t, matches){
+  const r = t.overlapReview;
+  if(!r || !r.status || r.sig!==overlapSig(t)) return '';
+  const ids = new Set((r.matchIds||[]).map(String));
+  return matches.some(m=>ids.has(String(m.trip.id))) ? r.status : '';
+}
+// Đơn giá trùng điểm nếu chuyến đã duyệt V và còn hiệu lực; null = tính như bình thường
+function overlapApprovedPrice(t){
+  if(!t.overlapReview || t.overlapReview.status!=='approved') return null;
+  const e = overlapEligible(t);
+  if(!e || !e.hasKm) return null;
+  const pool = state.trips.filter(x=>x.driverCode===t.driverCode && x.date===t.date);
+  return overlapDecision(t, overlapMatches(t, pool))==='approved' ? safeNum(e.cust.surgeOverlapAmount) : null;
+}
+// Mọi chuyến trong kỳ (chưa chốt) đang trùng điểm, kèm kết quả duyệt
+function overlapItems(period){
+  if(isPeriodLocked(period)) return [];
+  const eligible = tripsOfPeriod(period).map(t=>({ t, e:overlapEligible(t) })).filter(x=>x.e);
+  if(!eligible.length) return [];
+  const byDay = new Map();
+  state.trips.forEach(t=>{ const k = t.driverCode+'|'+t.date; if(!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(t); });
+  const items = [];
+  eligible.forEach(({t, e})=>{
+    const matches = overlapMatches(t, byDay.get(t.driverCode+'|'+t.date)||[]);
+    if(matches.length) items.push({ t, cust:e.cust, hasKm:e.hasKm, matches, status: overlapDecision(t, matches) });
+  });
+  return items.sort((a,b)=>String(a.t.date).localeCompare(String(b.t.date)) || String(a.t.driverCode).localeCompare(String(b.t.driverCode)));
+}
+// Kho đã chạy file nâng cấp chưa (đọc về có 2 cột mới)
+function overlapDbReady(){
+  if(storageMode!=='supabase') return true;
+  return state.customers.some(c=>'surgeOverlapAmount' in c) && (!state.trips.length || state.trips.some(t=>'overlapReview' in t));
+}
+const OVERLAP_SQL_HINT = 'cần chạy file nang_cap_2026-12-01_duyet_trung_diem.sql trong Supabase (SQL Editor) một lần';
+// Nhãn "Trùng điểm" cạnh đơn giá — bản đã chốt đọc cờ _overlap lưu lúc chốt
+function overlapBadgeHtml(t){
+  const on = t._price!==undefined ? !!t._overlap : overlapApprovedPrice(t)!==null;
+  if(!on) return '';
+  const r = t.overlapReview || {};
+  const tip = `Đã duyệt trùng điểm${r.by?' bởi '+r.by:''}${r.at?' lúc '+fmtDateTime(r.at):''}`;
+  return `<br><span class="badge teal" title="${esc(tip)}">Trùng điểm</span>`;
+}
+
+/* ---- Cửa sổ duyệt V/X ---- */
+const overlapUi = { period:'', tab:'pending', draft:new Map() }; // draft: id chuyến -> 'approved' | 'rejected' | '' (bỏ duyệt)
+function openOverlapReview(period){
+  if(overlapUi.period!==period){ overlapUi.period = period; overlapUi.draft.clear(); }
+  const items = overlapItems(period);
+  overlapUi.tab = items.some(x=>!x.status) || !items.length ? 'pending' : 'done';
+  openModal(overlapModalHtml(items), { wide:true });
+  bindOverlapModal();
+}
+function redrawOverlapModal(){
+  replaceModalBody(overlapModalHtml(overlapItems(overlapUi.period)));
+  bindOverlapModal();
+}
+function overlapRowHtml(it, canEdit){
+  const { t, cust, hasKm, matches, status } = it;
+  const value = overlapUi.draft.has(t.id) ? overlapUi.draft.get(t.id) : status;
+  const normal = hasKm ? tripSurgeKmPrice(cust, t) : null;
+  const driver = driverByCode(t.driverCode);
+  const hasKmValue = !(t.km===null || t.km===undefined || t.km==='');
+  const detail = [t.route, hasKmValue ? `${fmtNumVi(t.km)} km` : ''].filter(Boolean).join(' · ');
+  const matchHtml = matches.map(m=>`<div><b>${esc(m.trip.project)}</b>: ${m.side} <b>${esc(m.place)}</b>${m.trip.route?`<br><span class="muted">${esc(m.trip.route)}</span>`:''}</div>`).join('');
+  const level = matches[0].level==='exact'
+    ? '<span class="badge good">Đúng tên</span>'
+    : '<span class="badge warn" title="Tên điểm không giống hệt, chỉ chứa cùng địa danh">Cùng tỉnh</span>';
+  const price = !hasKm ? '<span class="badge warn">Thiếu số km</span>'
+    : `<span class="muted">${normal===null?'Thiếu giá':fmtMoney(normal)} →</span> <b>${fmtMoney(cust.surgeOverlapAmount)}</b>`;
+  const btn = (v, text, title)=>`<button type="button" class="btn sm ov-pick ${v==='approved'?'ov-yes':'ov-no'}${value===v?' active':''}" data-ov-id="${esc(t.id)}" data-ov-val="${v}" aria-pressed="${value===v}" title="${title}"${canEdit?'':' disabled'}>${text}</button>`;
+  const actions = hasKm ? btn('approved','V','Trùng điểm — tính mức trùng điểm') + btn('rejected','X','Không trùng — giữ mức thường')
+    : `<button type="button" class="btn sm" data-ov-km="${esc(t.id)}"${canEdit?'':' disabled'}>Nhập km</button>`;
+  return `<tr${overlapUi.draft.has(t.id)?' class="ov-changed"':''}>
+    <td class="nowrap">${fmtDate(t.date)}</td>
+    <td class="nowrap"><b>${esc(t.driverCode)}</b>${driver?`<br><span class="muted">${esc(driver.name)}</span>`:''}</td>
+    <td class="ov-text"><b>${esc(t.project)}</b>: đến <b>${esc(t.destination)}</b>${detail?`<br><span class="muted">${esc(detail)}</span>`:''}</td>
+    <td class="ov-text">${matchHtml}</td>
+    <td>${level}</td>
+    <td class="num nowrap">${price}</td>
+    <td class="nowrap ov-actions">${actions}</td></tr>`;
+}
+function overlapModalHtml(items){
+  const pending = items.filter(x=>!x.status), done = items.filter(x=>x.status);
+  const tab = overlapUi.tab;
+  const list = tab==='done' ? done : pending;
+  const canEdit = Auth.payrollCan('edit') && overlapDbReady();
+  const changes = items.filter(x=>overlapUi.draft.has(x.t.id)).length;
+  const tabBtn = (id, label, n)=>`<button type="button" class="btn sm${tab===id?' primary':''}" data-ov-tab="${id}">${label} (${n})</button>`;
+  return `<h3>Duyệt chuyến trùng điểm — kỳ ${esc(periodLabelVi(overlapUi.period))}</h3>
+    ${ERROR_SLOT}
+    <p class="hint ov-intro">Cùng lái xe, cùng ngày: điểm đến của chuyến tăng cường trùng điểm đi/đến chuyến của dự án khác. <b>V</b> = trùng, tính mức trùng điểm · <b>X</b> = không trùng, giữ mức thường. Chưa chọn thì tạm tính mức thường.</p>
+    ${!overlapDbReady()?`<div class="modal-error">Chưa lưu được kết quả duyệt — ${OVERLAP_SQL_HINT}.</div>`:''}
+    ${!Auth.payrollCan('edit')?'<div class="modal-error">Tài khoản của bạn không có quyền sửa dữ liệu Lương lái xe nên chỉ xem được.</div>':''}
+    <div class="ov-tabs">${tabBtn('pending','Chờ duyệt', pending.length)}${tabBtn('done','Đã duyệt', done.length)}</div>
+    <div class="tablewrap"><table class="ov-table">
+      <thead><tr><th>Ngày</th><th>Lái xe</th><th>Chuyến tăng cường</th><th>Trùng với</th><th>Mức trùng</th><th class="num">Đơn giá</th><th>Duyệt</th></tr></thead>
+      <tbody>${list.map(it=>overlapRowHtml(it, canEdit)).join('')
+        || `<tr><td colspan="7" class="empty">${tab==='done'?'Chưa có chuyến nào được duyệt.':'Không còn chuyến nào chờ duyệt.'}</td></tr>`}</tbody>
+    </table></div>
+    <div class="modal-actions">
+      ${tab==='pending' && pending.some(x=>x.hasKm && x.matches[0].level==='exact') ? `<button type="button" class="btn ov-all" data-ov-all${canEdit?'':' disabled'}>Chọn V cho mọi dòng "Đúng tên"</button>` : ''}
+      <button type="button" class="btn" id="m-cancel">Đóng</button>
+      <button type="button" class="btn primary" id="ov-save"${canEdit && changes ? '' : ' disabled'}>Lưu${changes?` (${changes})`:''}</button>
+    </div>`;
+}
+function bindOverlapModal(){
+  const box = document.getElementById('modalbox');
+  const items = ()=>overlapItems(overlapUi.period);
+  // Chọn lại đúng giá trị đang lưu thì bỏ khỏi danh sách thay đổi
+  const pick = (it, value)=>{ if(value===it.status) overlapUi.draft.delete(it.t.id); else overlapUi.draft.set(it.t.id, value); };
+  box.querySelectorAll('[data-ov-tab]').forEach(b=>{ b.onclick = ()=>{ overlapUi.tab = b.dataset.ovTab; redrawOverlapModal(); }; });
+  box.querySelectorAll('.ov-pick').forEach(b=>{
+    b.onclick = ()=>{
+      const it = items().find(x=>String(x.t.id)===b.dataset.ovId);
+      if(it){
+        const cur = overlapUi.draft.has(it.t.id) ? overlapUi.draft.get(it.t.id) : it.status;
+        pick(it, cur===b.dataset.ovVal ? '' : b.dataset.ovVal); // bấm lại nút đang chọn = bỏ chọn
+      }
+      redrawOverlapModal();
+    };
+  });
+  box.querySelectorAll('[data-ov-km]').forEach(b=>{
+    b.onclick = ()=>{
+      const t = state.trips.find(x=>String(x.id)===b.dataset.ovKm);
+      if(t){ closeModal(); openTripModal(t); }
+    };
+  });
+  const all = box.querySelector('[data-ov-all]');
+  if(all) all.onclick = ()=>{
+    items().filter(x=>!x.status && x.hasKm && x.matches[0].level==='exact').forEach(x=>pick(x, 'approved'));
+    redrawOverlapModal();
+  };
+  box.querySelector('#m-cancel').onclick = closeModal;
+  box.querySelector('#ov-save').onclick = saveOverlapReview;
+}
+async function saveOverlapReview(){
+  const byId = new Map(overlapItems(overlapUi.period).map(x=>[x.t.id, x]));
+  const changes = [...overlapUi.draft].filter(([id])=>byId.has(id));
+  if(!changes.length) return;
+  if(guardPeriodEdit(changes.map(([id])=>byId.get(id).t.date))) return;
+  const saveBtn = document.getElementById('ov-save');
+  if(saveBtn){ saveBtn.disabled = true; saveBtn.textContent = 'Đang lưu…'; }
+  const by = (SUPABASE_ENABLED && Auth.currentEmail()) || '', at = new Date().toISOString();
+  const results = await Promise.allSettled(changes.map(async ([id, status])=>{
+    const it = byId.get(id);
+    const overlapReview = status ? { status, sig: overlapSig(it.t), matchIds: it.matches.map(m=>String(m.trip.id)), by, at } : null;
+    await updateDoc('trips', id, { overlapReview });
+    return { id, overlapReview };
+  }));
+  const saved = results.filter(r=>r.status==='fulfilled').map(r=>r.value);
+  // Cập nhật ngay trên màn hình, không đợi lượt đọc lại kế tiếp
+  saved.forEach(({id, overlapReview})=>{
+    overlapUi.draft.delete(id);
+    state.trips = state.trips.map(t=>t.id===id ? { ...t, overlapReview } : t);
+  });
+  render();
+  const failed = results.find(r=>r.status==='rejected');
+  if(!document.getElementById('ov-save')) return; // người dùng đã đóng cửa sổ trong lúc lưu
+  redrawOverlapModal();
+  if(failed) modalError(`Còn ${results.length-saved.length} chuyến chưa lưu được: ${(failed.reason && failed.reason.message) || failed.reason}`);
+  else toast(`Đã lưu kết quả duyệt ${saved.length} chuyến.`);
 }
 
 // Phụ cấp rớt điểm — áp dụng cho MỌI khách hàng có nhập "Số điểm giao" trên
@@ -1413,7 +1646,7 @@ function snapshotPayrollRows(period){
   return payrollRowsLive(period).map(r=>{
     const copy = JSON.parse(JSON.stringify(r));
     copy.trips = r.trips.map(t=>Object.assign(JSON.parse(JSON.stringify(t)), {
-      _price: tripUnitPrice(t), _label: tripCustomerLabel(t, true),
+      _price: tripUnitPrice(t), _label: tripCustomerLabel(t, true), _overlap: overlapApprovedPrice(t)!==null,
     }));
     copy.plateLabels = (r.plates||[]).map(p=>{ const v = vehicleByPlate(p); return { plate:p, capacity: v ? v.capacity : null }; });
     return copy;
@@ -1423,7 +1656,9 @@ async function lockPeriod(period){
   if(storageErrors.periodLocks){ toast(`Chưa chốt được: database chưa có bảng Chốt kỳ (period_locks) — ${DB_UPGRADE_HINT}.`, 'danger'); return; }
   // Đếm giống chuông + màn hình Kỳ lương: cảnh báo dữ liệu + số lái xe có dòng lương thiếu dữ liệu
   const warnCount = payrollIssuesFresh(period).length;
+  const overlapPending = overlapItems(period).filter(x=>!x.status).length;
   const msg = (warnCount ? `Kỳ này còn ${warnCount} việc cần xử lý (cảnh báo dữ liệu).\n\n` : '')
+    + (overlapPending ? `Còn ${overlapPending} chuyến trùng điểm chưa duyệt — đang tính theo mức thường.\n\n` : '')
     + `Chốt kỳ ${periodLabelVi(period)}? Sau khi chốt, bảng lương kỳ này được giữ nguyên và không thêm/sửa/xoá được chuyến, khấu trừ, nhiên liệu, chấm công của kỳ này nữa (trừ khi Mở chốt).`;
   if(!confirm(msg)) return;
   try{
@@ -2089,7 +2324,7 @@ const SUPA_FIELD_MAP = {
     longHaulUpTo5:'long_haul_up_to_5', longHaulUpTo8:'long_haul_up_to_8', longHaulUpTo15:'long_haul_up_to_15',
     standbyUpTo5:'standby_up_to_5', standbyUpTo8:'standby_up_to_8', standbyUpTo15:'standby_up_to_15',
     longHaulFullDay:'long_haul_full_day', dailyTypes:'daily_types',
-    kmRegions:'km_regions' },
+    kmRegions:'km_regions', surgeOverlapAmount:'surge_overlap_amount' },
   drivers: { driverType:'driver_type', hasFixedSalary:'has_fixed_salary', fixedSalaryAmount:'fixed_salary_amount',
     seniorityAllowance:'seniority_allowance', resignedPeriod:'resigned_period',
     driverCard:'driver_card', birthDate:'birth_date', licenseNo:'license_no', licenseExpiry:'license_expiry',
@@ -2102,7 +2337,7 @@ const SUPA_FIELD_MAP = {
   allowanceConfigs: { targetType:'target_type', targetId:'target_id', allowanceTypeId:'allowance_type_id' },
   allowanceUsage: { targetType:'target_type', targetId:'target_id', allowanceTypeId:'allowance_type_id' },
   trips: { tripCode:'trip_code', driverCode:'driver_code', kmRegion:'km_region', surgeZone:'surge_zone',
-    loadingCount:'loading_count', pointCount:'point_count', tripType:'trip_type' },
+    loadingCount:'loading_count', pointCount:'point_count', tripType:'trip_type', overlapReview:'overlap_review' },
   deductions: { driverCode:'driver_code' },
   fuelLogs: { odoStart:'odo_start', odoEnd:'odo_end', stockStart:'stock_start', stockEnd:'stock_end' },
   fuelPrices: {},
@@ -2774,12 +3009,14 @@ const AUDIT_COLS = {
   is_admin:'Admin', active:'Đang hoạt động', department:'Phòng ban', email:'Email', full_name:'Họ tên',
   can_view:'Xem', can_create:'Thêm', can_edit:'Sửa', can_delete:'Xoá', can_export:'Xuất file',
   resigned_period:'Tháng nghỉ việc', vd_customer_id:'Nối khách hàng', file_name:'Tên file',
+  surge_overlap_amount:'Giá tăng cường trùng điểm', overlap_review:'Duyệt trùng điểm',
 };
 const auditState = { rows:[], loading:false, done:false, error:'', loaded:false,
   f:{ table:'', user:'', action:'', from:'', to:'', q:'' } };
 function auditVal(v){
   if(v===null || v===undefined || v==='') return '<span class="muted">(trống)</span>';
   if(typeof v === 'boolean') return v ? 'Có' : 'Không';
+  if(typeof v === 'object' && v.sig && v.status) return v.status==='approved' ? 'Trùng điểm (V)' : 'Không trùng (X)';
   if(typeof v === 'object') return esc(Array.isArray(v) ? v.join(', ') : JSON.stringify(v));
   const t = String(v);
   return esc(t.length > 80 ? t.slice(0,80)+'…' : t);
@@ -3122,8 +3359,8 @@ function renderKyLuong(){
           <div class="ky-card-head"><div><h2>Việc cần xử lý</h2><div class="ky-card-sub">Bấm Sửa để tới đúng chỗ cần sửa.</div></div>
             <span class="ky-pill ${n?'warn':'done'}">${n}</span></div>
           ${n ? `<ul class="ky-todo">${shownTodo.map((w,i)=>`
-            <li><div class="ky-todo-text"><span>${esc(w.text)}</span>${w.sub?`<small class="ky-todo-sub">${esc(w.sub)}</small>`:''}<small>Sửa ở: ${esc(w.where)}</small></div>
-              <button type="button" class="btn sm" data-ky-todo="${i}">Sửa</button></li>`).join('')}</ul>
+            <li><div class="ky-todo-text"><span>${esc(w.text)}</span>${w.sub?`<small class="ky-todo-sub">${esc(w.sub)}</small>`:''}<small>${esc(w.note || 'Sửa ở: '+w.where)}</small></div>
+              <button type="button" class="btn sm" data-ky-todo="${i}">${esc(w.btn || 'Sửa')}</button></li>`).join('')}</ul>
             ${n > KY_TODO_PREVIEW ? `<div class="ky-foot"><button type="button" class="linkbtn" id="ky-todo-more">${kyShowAllTodo ? 'Thu gọn' : `Xem tất cả ${n} việc`}</button></div>` : ''}`
           : `<div class="ky-empty">${KY_SVG.ok}<span>Không còn việc nào cần xử lý.</span></div>`}
         </section>`}
@@ -3239,6 +3476,15 @@ function buildPayrollIssues(period){
   const out = [];
   const byKey = new Map();
   const group = (key, make)=>{ if(!byKey.has(key)){ const it = make(); it._key = key; byKey.set(key, it); out.push(it); } return byKey.get(key); };
+
+  // (0) Chuyến tăng cường trùng điểm chờ duyệt V/X — đứng đầu danh sách
+  const overlapPending = overlapItems(period).filter(x=>!x.status);
+  if(overlapPending.length){
+    out.push({ kind:'overlapReview', cat:'trips', btn:'Xử lý', note:'Duyệt V/X từng chuyến',
+      text:`${overlapPending.length} chuyến tăng cường trùng điểm chờ duyệt`,
+      sub: issueAffected(new Map(distinct(overlapPending.map(x=>x.t.driverCode)).sort().map(c=>[c,'']))),
+      go:()=>openOverlapReview(period) });
+  }
 
   // (A) Cảnh báo dữ liệu — chuyến cùng 1 nguyên nhân gom thành 1 việc
   const priceCovered = new Set(); // chuyến thiếu giá đã có việc riêng (không lặp ở phần dòng lương)
@@ -3964,8 +4210,8 @@ function renderPayroll(){
         <span class="warnbox-caret">${warningsOpen?'▾':'▸'}</span> <b>${warnings.length} việc cần xử lý trước khi chốt</b> — bấm để ${warningsOpen?'thu gọn':'xem'}
       </button>
       ${warningsOpen?`
-      <ul class="issue-list">${warnings.map((w,i)=>`<li><div class="issue-text"><span>${esc(w.text)}</span>${w.sub?`<small>${esc(w.sub)}</small>`:''}<small>Sửa ở: ${esc(w.where)}</small></div>
-        <button type="button" class="btn sm warn-goto" data-warn-idx="${i}">Sửa</button></li>`).join('')}</ul>
+      <ul class="issue-list">${warnings.map((w,i)=>`<li><div class="issue-text"><span>${esc(w.text)}</span>${w.sub?`<small>${esc(w.sub)}</small>`:''}<small>${esc(w.note || 'Sửa ở: '+w.where)}</small></div>
+        <button type="button" class="btn sm warn-goto" data-warn-idx="${i}">${esc(w.btn || 'Sửa')}</button></li>`).join('')}</ul>
       `:''}
     </div>` : ''}
 
@@ -4118,7 +4364,7 @@ function renderPayrollRow(r){
           <tbody>${priced.length ? priced.map(({t,price})=>
             `<tr><td class="nowrap">${fmtDate(t.date)}</td><td class="nowrap">${platePillHtml(t.plate, capacityOfPlate(t.plate))}</td><td>${t._label!==undefined ? t._label : tripCustomerLabel(t, true)}${tripPointNoteHtml(t)}</td>
               <td>${tripTypeBadge(t)}</td>
-              <td class="num">${price===null?'<span class="badge warn">Thiếu giá</span>':fmtMoney(price)}</td></tr>`
+              <td class="num">${price===null?'<span class="badge warn">Thiếu giá</span>':fmtMoney(price)}${overlapBadgeHtml(t)}</td></tr>`
           ).join('') : '<tr><td colspan="5" class="muted">Không có chuyến</td></tr>'}</tbody></table>`;
         }, hit && hit.trips)}
         ${renderPayrollSubrow(key, 'phucap', 'Phụ cấp', `${r.phuCapLines.length} khoản`, r.phuCap, ()=>`
@@ -5379,7 +5625,7 @@ function renderTrips(){
           <td>${t.destination?esc(t.destination):'<span class="muted">—</span>'}</td>
           <td>${tripTypeBadge(t)}</td>
           <td class="num nowrap">${baseRate==null?'<span class="muted">—</span>':fmtMoney(baseRate)}</td>
-          <td class="num nowrap"${isPointRow?' title="Phụ cấp rớt điểm của dòng Trả điểm này — tiền thật tính gộp theo ngày+khách hàng ở Bảng lương › Phụ cấp"':''}>${price===null?'<span class="badge warn">Thiếu giá</span>':price===0?'<span class="muted">—</span>':fmtMoney(price)}</td>
+          <td class="num nowrap"${isPointRow?' title="Phụ cấp rớt điểm của dòng Trả điểm này — tiền thật tính gộp theo ngày+khách hàng ở Bảng lương › Phụ cấp"':''}>${price===null?'<span class="badge warn">Thiếu giá</span>':price===0?'<span class="muted">—</span>':fmtMoney(price)}${isPointRow?'':overlapBadgeHtml(t)}</td>
           <td class="num nowrap">${mealRate==null?'<span class="muted">—</span>':fmtMoney(mealRate)}</td>
           <td>${isPeriodLocked(getPeriod(t.date))?'<span class="badge neutral" title="Kỳ đã chốt lương — không sửa/xoá được">Đã chốt</span>':rowActions(t.id)}</td></tr>`).join('')
         || `<tr><td colspan="${tripBulkDeleteRequested?13:12}" class="empty">${periodScopeAll?'Chưa có chuyến nào.':'Chưa có chuyến nào trong kỳ đang xem.'}</td></tr>`}
@@ -5745,7 +5991,10 @@ function openTripModal(trip, prefill){
       return;
     }
     const matchedKmRoute = (method==='km' && draft.route) ? findRoute(draft.project, draft.route) : null;
-    const price = tripUnitPrice(draft);
+    // Đang sửa chuyến đã lưu: ghép đủ ngày/lái xe/điểm đến trên form để giá "trùng
+    // điểm" đã duyệt hiện đúng (đổi 1 trong các ô đó thì quay về giá thường)
+    const probe = trip ? { ...trip, ...draft, date:$('m-date').value, driverCode:$('m-driver').value, destination:$('m-dest').value.trim() } : draft;
+    const price = tripUnitPrice(probe);
     const surge = isSurgeTrip(draft);
     let html;
     const kmWhy = (price===null && method==='km') ? kmTripMissingReason({ ...draft, plate: $('m-plate').value }) : null;
@@ -5758,6 +6007,7 @@ function openTripModal(trip, prefill){
     }else{
       html = `Đơn giá áp dụng: <b>${fmtMoney(price)} đ</b> — tính vào <b>${surge?'Lương tăng cường':'Lương chuyến'}</b>.`;
       if(matchedKmRoute) html += ' (theo đơn giá Tuyến, không tra bậc thang km)';
+      if(surge && overlapApprovedPrice(probe)!==null) html += ' <span class="badge teal">Trùng điểm đã duyệt</span> Đổi ngày, lái xe, khách hàng hoặc Điểm đến thì phải duyệt lại.';
     }
     html += dropHtml;
     $('m-preview').innerHTML = html;
@@ -5792,6 +6042,10 @@ function openTripModal(trip, prefill){
   syncTypeVisibility();
   $('m-triptype').onchange = ()=>{ if($('m-error')) $('m-error').hidden = true; syncTypeVisibility(); refreshMethodFields(currentDraft()); refreshPreview(); };
   $('m-point').oninput = refreshPreview;
+  // Giá "trùng điểm" phụ thuộc cả 3 ô này
+  $('m-dest').addEventListener('input', refreshPreview);
+  $('m-date').addEventListener('change', refreshPreview);
+  $('m-driver').addEventListener('change', refreshPreview);
   $('m-cancel').onclick = closeModal;
 
   async function save(keepGoing){
@@ -7742,6 +7996,7 @@ function customerRateSummary(c){
       `Ngoại tỉnh ${c.surgeOuterFlatAmount!=null?fmtMoney(c.surgeOuterFlatAmount)+'đ':'—'} (≤${cap}km)`,
       `vượt ${cap}km: theo bậc thang km${customerHasLongHaulConfig(c)?' + phụ cấp đường dài':''}`,
     ];
+    if(c.surgeOverlapAmount!=null && c.surgeOverlapAmount!=='') surgeBits.splice(2, 0, `trùng điểm (duyệt V) ${fmtMoney(c.surgeOverlapAmount)}đ`);
     const dTypes = customerDailyTypes(c);
     const daily = customerHasFullDayLongHaul(c) ? 'Cộng mỗi ngày chạy trọn khách' : (dTypes.length ? `Cộng ngày chạy trọn khách có: ${dTypes.map(tripTypeLabel).join(', ')}` : '');
     return `<span class="muted">${label}</span><br><span class="muted">Tăng cường: ${surgeBits.join(', ')}</span>${daily?`<br><span class="muted">${daily}</span>`:''}`;
@@ -7926,6 +8181,10 @@ function openCustomerModal(rec){
       <div class="modal-field"><label for="m-surge-inner">Tăng cường — Nội thành (đ/chuyến)</label>${moneyInputHtml('m-surge-inner', c.surgeInnerAmount)}</div>
       <div class="modal-field"><label for="m-surge-outer">Tăng cường — Ngoại tỉnh, trong ngưỡng (đ/chuyến)</label>${moneyInputHtml('m-surge-outer', c.surgeOuterFlatAmount)}</div>
       <div class="modal-field"><label for="m-surge-cap">Ngưỡng km (vượt quá mới tra bậc thang km)</label><input type="number" id="m-surge-cap" value="${c.surgeOuterKmCap!=null?c.surgeOuterKmCap:200}"></div>
+      <div class="modal-field"><label for="m-surge-overlap">Tăng cường — Ngoại tỉnh trùng điểm dự án khác (đ/chuyến)</label>${moneyInputHtml('m-surge-overlap', c.surgeOverlapAmount, overlapDbReady()?'':'disabled')}
+        <div class="hint">${overlapDbReady()
+          ? 'Để trống = không áp dụng. Chuyến trùng điểm được gợi ý ở chuông, bấm V mới tính mức này.'
+          : `Chưa dùng được — ${OVERLAP_SQL_HINT}.`}</div></div>
       <div class="full hint">Chuyến thường tra theo bậc thang km × tải trọng xe bên dưới, đúng Khu vực (Nội thành/Ngoại tỉnh) chọn trên từng chuyến. Chuyến tăng cường KHÔNG tra bậc thang đó mà theo Khu vực chọn trên chuyến: Nội thành trả cố định; Ngoại tỉnh trong ngưỡng km trả cố định; vượt ngưỡng thì tra ĐÚNG bảng bậc thang km × tải trọng xe bên dưới (theo đúng Khu vực Ngoại tỉnh) theo số km và tải trọng xe thực tế của chuyến.</div>
       <div class="modal-field"><label for="m-lh-5">Phụ cấp đường dài — xe ≤5 tấn (đ/tháng)</label>${moneyInputHtml('m-lh-5', c.longHaulUpTo5)}</div>
       <div class="modal-field"><label for="m-lh-8">Phụ cấp đường dài — xe ≤8 tấn (đ/tháng)</label>${moneyInputHtml('m-lh-8', c.longHaulUpTo8)}</div>
@@ -7996,6 +8255,7 @@ function openCustomerModal(rec){
         c.surgeInnerAmount = src.surgeInnerAmount;
         c.surgeOuterFlatAmount = src.surgeOuterFlatAmount;
         c.surgeOuterKmCap = src.surgeOuterKmCap;
+        c.surgeOverlapAmount = src.surgeOverlapAmount;
         c.longHaulUpTo5 = src.longHaulUpTo5;
         c.longHaulUpTo8 = src.longHaulUpTo8;
         c.longHaulUpTo15 = src.longHaulUpTo15;
@@ -8035,6 +8295,8 @@ function openCustomerModal(rec){
       data.surgeInnerAmount = readMoney('m-surge-inner');
       data.surgeOuterFlatAmount = readMoney('m-surge-outer');
       data.surgeOuterKmCap = $('m-surge-cap').value==='' ? null : safeNum($('m-surge-cap').value);
+      // Kho chưa nâng cấp thì KHÔNG gửi trường này, nếu không lưu khách hàng sẽ lỗi
+      if(overlapDbReady()) data.surgeOverlapAmount = readMoney('m-surge-overlap');
       data.longHaulUpTo5 = readMoney('m-lh-5');
       data.longHaulUpTo8 = readMoney('m-lh-8');
       data.longHaulUpTo15 = readMoney('m-lh-15');
@@ -9103,6 +9365,7 @@ function renderGuide(){
       <ul>
         <li><b>Chuyến thường</b>: nhập Số km (bắt buộc), chọn Khu vực nếu NTF có cấu hình cả 2 khối — hệ thống tra bậc thang km × tải trọng xe.</li>
         <li><b>Tăng cường</b>: luôn chọn Khu vực. Nội thành trả cố định; Ngoại tỉnh trong ngưỡng (mặc định 200km) trả cố định, vượt ngưỡng tra bậc thang km của khối Ngoại tỉnh và cộng Phụ cấp đường dài.</li>
+        <li><b>Tăng cường trùng điểm</b> (khi khách có nhập mức này, áp dụng từ 01/11/2026): cùng lái xe, cùng ngày, Điểm đến của chuyến tăng cường Ngoại tỉnh trong ngưỡng km trùng Điểm đi/đến chuyến của dự án khác thì chuông báo "chờ duyệt". Bấm <b>Xử lý</b>: <b>V</b> = tính mức trùng điểm, <b>X</b> = giữ mức thường; chưa duyệt vẫn tính mức thường. Đổi ngày, lái xe, Điểm đến hoặc xoá chuyến đối chiếu thì phải duyệt lại. Muốn đổi ý: bấm chuông › Xem trùng điểm đã duyệt.</li>
         <li>Chạy đúng tuyến giá cố định (VD "Trung chuyển kho Nutifood" ở Lương theo tuyến): chọn Tuyến đường đó, lấy giá tuyến, không cần Số km.</li>
         <li><b>Ngày chạy trọn NTF</b>: mọi dòng trong ngày (trừ Nghỉ) đều ghi NTF thì cộng Phụ cấp đường dài theo tải trọng / số ngày công chuẩn của NTF vào Lương cố định. Ngày có xen khách khác thì không tính khoản này; từng chuyến vẫn tính theo giá của khách hàng đó.</li>
         <li><b>Phụ cấp ăn Nutifood</b> (nếu đã cấu hình): tính theo từng chuyến loại Chuyến (km × tải trọng), không tính Tăng cường/Trả hàng/Trực/Trả điểm/Nghỉ và chuyến chạy tuyến giá cố định.</li>
@@ -9997,12 +10260,15 @@ if(SUPABASE_ENABLED && !Auth.isLoggedIn()){
   /* ---------------- 3. Thanh trên cùng + thẻ cuối sidebar ---------------- */
   function refreshChrome(){
     // Chuông: tổng cảnh báo của kỳ đang xem (đầu trang Bảng lương + dòng lương thiếu dữ liệu)
-    let warnCount = 0;
+    let warnCount = 0, overlaps = [];
     try{
       if(!isPeriodLocked(appPeriod)){
         warnCount = payrollIssues(appPeriod).length;
+        overlaps = overlapItems(appPeriod);
       }
     }catch(e){}
+    const overlapPending = overlaps.filter(x=>!x.status).length;
+    const overlapDone = overlaps.length - overlapPending;
     const lock = periodLockOf(appPeriod);
     const dot = document.getElementById('tb-bell-dot');
     if(dot) dot.hidden = !warnCount;
@@ -10022,7 +10288,12 @@ if(SUPABASE_ENABLED && !Auth.isLoggedIn()){
         <div class="tb-bell-menu-text">${lock
           ? `Chốt lúc ${esc(fmtDateTime(lock.lockedAt))}. Dữ liệu kỳ này đang được khoá.`
           : warnCount ? `Còn ${warnCount} việc cần xử lý trước khi chốt lương.` : 'Dữ liệu đã đủ — có thể chốt lương kỳ này.'}</div>
-        <button type="button" class="btn sm primary" id="tb-bell-view">${lock ? 'Xem kỳ lương' : warnCount ? 'Xem việc cần xử lý' : 'Chốt lương'}</button>`;
+        ${overlapPending ? `<div class="tb-bell-task"><span><b>${overlapPending}</b> chuyến tăng cường trùng điểm chờ duyệt</span>
+          <button type="button" class="btn sm primary" data-bell-overlap>Xử lý</button></div>`
+          : overlapDone ? `<button type="button" class="linkbtn tb-bell-link" data-bell-overlap>Xem trùng điểm đã duyệt (${overlapDone})</button>` : ''}
+        <button type="button" class="btn sm${overlapPending?'':' primary'}" id="tb-bell-view">${lock ? 'Xem kỳ lương' : warnCount ? 'Xem việc cần xử lý' : 'Chốt lương'}</button>`;
+      const overlapBtn = bellMenu.querySelector('[data-bell-overlap]');
+      if(overlapBtn) overlapBtn.onclick = ()=>{ closeBellMenu(); openOverlapReview(appPeriod); };
       // Mở màn hình Kỳ lương (có danh sách Việc cần xử lý + nút Chốt kỳ)
       bellMenu.querySelector('#tb-bell-view').onclick = ()=>{
         closeBellMenu();

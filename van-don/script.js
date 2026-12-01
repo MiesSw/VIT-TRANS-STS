@@ -122,7 +122,7 @@ function todayYYMMDD() {
   const d = new Date();
   return pad(d.getFullYear() % 100, 2) + pad(d.getMonth()+1, 2) + pad(d.getDate(), 2);
 }
-function formatCurrency(num) { return Math.round(Number(num)||0).toLocaleString('vi-VN') + ' đ'; }
+function formatCurrency(num) { return Math.round(Number(num)||0).toLocaleString('vi-VN'); }
 function formatNumberInput(num) { const n = Math.round(Number(num)||0); return n ? n.toLocaleString('vi-VN') : ''; }
 function parseCurrencyInput(str) { return str ? parseInt(String(str).replace(/[^\d]/g,''), 10)||0 : 0; }
 function escHtml(str) {
