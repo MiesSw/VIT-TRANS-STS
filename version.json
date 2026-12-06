@@ -1,15 +1,15 @@
 {
-  "version": "2026.12.01-1425",
-  "message": "Luong lai xe: duyet V/X chuyen tang cuong trung diem du an khac (mo tu chuong); Van don: bo chu d o so tien",
-  "publishedAt": "2026-12-01T07:25:23.707Z",
+  "version": "2026.12.07-0022",
+  "message": "Don hang: loc ngay theo Ngay Giao Hang, dong tong cuoi bang, cot Loai xe nhap chu, bo chu VIT TRANS canh logo, bo mo ta trang Don Hang",
+  "publishedAt": "2026-12-06T17:22:46.259Z",
   "files": [
     {
       "path": "app.js",
-      "sha256": "41668ed9be1c784477a3b1599273d3ca99de33ec494b48833bf8ae19cd830e2a"
+      "sha256": "ed1a4d9b3e2a6704763b737da57e53034a8ea42adc20753e5bb67845230aed28"
     },
     {
       "path": "index.html",
-      "sha256": "5f02caae8000804d451bb545ed770e2194bee6c683566b8b487b13382f387863"
+      "sha256": "ce51b2bd196344fe3fa208eb427cbc1bea3ae1dec16006108b1735151e6ef323"
     },
     {
       "path": "logo.png",
@@ -17,7 +17,7 @@
     },
     {
       "path": "styles.css",
-      "sha256": "34499c0d42d628de1f9e7fb750280a5e363e7c0ca2ead76ad79a2a2ff6dd968b"
+      "sha256": "c6146bd1ae799f7b97f27da8de6bb955d6bc00be6e8ee63aad943c3690e57f88"
     },
     {
       "path": "update-check.js",
@@ -25,15 +25,15 @@
     },
     {
       "path": "van-don/index.html",
-      "sha256": "7fbf863bd94658e547f470a89c77dadc3d9464bc2c7b50c6a339d35c5d456dca"
+      "sha256": "68f1c2ba02cb61a078fa5b949bc73fb2ba9acca377db41d59ab773a577d30257"
     },
     {
       "path": "van-don/script.js",
-      "sha256": "e0b875825648b48830898fd20d688854ff266166270b276f6850e730da9cdcd9"
+      "sha256": "d75bf1ae415719729686a6a75933ef0c1c194da70e8fe9af5af1e39a103468e0"
     },
     {
       "path": "van-don/styles.css",
-      "sha256": "feba5dbcb6ee35afbfc8c1fa79ef94dc91a91cd703cdf7dac7a6d629c017bc34"
+      "sha256": "a07c2ce06ef0482ed75136ea59cafa3163896376fa6f65c78ae92adb696a04ad"
     },
     {
       "path": "van-don/vittrans.png",

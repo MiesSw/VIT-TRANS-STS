@@ -580,7 +580,7 @@ function mapOrderToDb(o) {
     nhan_vien: o.nhan_vien||null, bill_khach_hang: o.bill_khach_hang||null,
     bill_doi_tac: o.bill_doi_tac||null, kho_lay_hang: o.kho_lay_hang||null, ngay_giao_hang: o.ngay_giao_hang||null,
     nha_thau_id: o.nha_thau_id||null, nha_thau_ten: o.nha_thau_ten||null, nha_thau_ma: o.nha_thau_ma||null,
-    bks: o.bks||null, tai_trong_xe: o.tai_trong_xe||0,
+    bks: o.bks||null, tai_trong_xe: parseLoaiXeInput(o.tai_trong_xe),
     tinh_gui: o.tinh_gui||null, phuong_gui: o.phuong_gui||null, nguoi_gui: o.nguoi_gui||null, dt_gui: o.dt_gui||null,
     sdt_nhan: o.sdt_nhan||null, ten_nhan: o.ten_nhan||null, dia_chi_nhan: o.dia_chi_nhan||null,
     tinh_nhan: o.tinh_nhan||null, phuong_nhan: o.phuong_nhan||null,
@@ -2452,7 +2452,7 @@ function openOrderForm(id, readOnly) {
     document.getElementById('orderNhaThau').value = o.nha_thau_id || '';
     document.getElementById('orderNhaThauInput').value = o.nha_thau_id ? (o.nha_thau_ten + (o.nha_thau_ma ? ' (' + o.nha_thau_ma + ')' : '')) : '';
     document.getElementById('orderBKS').value = o.bks || '';
-    document.getElementById('orderTaiTrongXe').value = o.tai_trong_xe || '';
+    document.getElementById('orderTaiTrongXe').value = loaiXeText(o.tai_trong_xe);
     document.getElementById('orderBillVit').value = o.bill_vit || '';
     document.getElementById('orderBillKhachHang').value = o.bill_khach_hang || '';
     document.getElementById('orderBillDoiTac').value = o.bill_doi_tac || '';
@@ -2509,7 +2509,7 @@ async function saveOrder() {
     nhan_vien: document.getElementById('orderNhanVien').value.trim(),
     nha_thau_id: ntId || null, nha_thau_ten: nt ? nt.ten_nha_thau : '', nha_thau_ma: nt ? nt.ma_nha_thau : '',
     bks: document.getElementById('orderBKS').value.trim(),
-    tai_trong_xe: Number(document.getElementById('orderTaiTrongXe').value)||0,
+    tai_trong_xe: parseLoaiXeInput(document.getElementById('orderTaiTrongXe').value),
     bill_khach_hang: document.getElementById('orderBillKhachHang').value.trim(),
     bill_doi_tac: document.getElementById('orderBillDoiTac').value.trim(),
     kho_lay_hang: khoLayHang,
@@ -2556,6 +2556,36 @@ async function reloadOrders() { await reloadTables(['orders']); }
 /* ============================================================
    DASHBOARD
    ============================================================ */
+/* "Loại xe" (cột tai_trong_xe): nhập SỐ → hiện "<số> tấn"; nhập CHỮ (VD: Cẩu) → giữ nguyên.
+   Lưu dạng chữ trong DB (cột text); dữ liệu cũ dạng số vẫn đọc bình thường. */
+const LOAI_XE_NUM_RE = /^\d+([.,]\d+)?$/;
+function loaiXeNum(v) {                       // số tấn (> 0) hoặc null nếu là chữ/trống
+  const s = String(v == null ? '' : v).trim();
+  if (!LOAI_XE_NUM_RE.test(s)) return null;
+  const n = Number(s.replace(',', '.'));
+  return n > 0 ? n : null;
+}
+function loaiXeText(v) {                      // chuỗi gốc để đưa vào ô nhập; 0/trống → ''
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return '';
+  if (LOAI_XE_NUM_RE.test(s) && Number(s.replace(',', '.')) === 0) return '';
+  return s;
+}
+function loaiXeDisplay(v) {                   // chữ hiện trong bảng
+  const n = loaiXeNum(v);
+  if (n !== null) return n.toLocaleString('vi-VN') + ' tấn';
+  return loaiXeText(v) || '—';
+}
+function parseLoaiXeInput(v) {                // giá trị lưu vào DB; trống → null
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return null;
+  return LOAI_XE_NUM_RE.test(s) ? String(Number(s.replace(',', '.'))) : s;
+}
+function loaiXeExcel(v) {                     // ô Excel: số → số, chữ → chữ, trống → ''
+  const n = loaiXeNum(v);
+  return n !== null ? n : loaiXeText(v);
+}
+
 const ORDER_FILTER_COLUMNS = {
   ngay_giao_hang: { label: 'Ngày Giao Hàng', get: o => o.ngay_giao_hang ? formatDateVN(o.ngay_giao_hang) : '—' },
   khach_hang_ma: { label: 'Mã Khách Hàng', get: o => {
@@ -2568,7 +2598,7 @@ const ORDER_FILTER_COLUMNS = {
   tinh_nhan: { label: 'Tỉnh/Thành Nhận', get: o => o.tinh_nhan || '—' },
   bks: { label: 'BKS', get: o => o.bks || '—' },
   nha_thau: { label: 'Nhà Thầu', get: o => o.nha_thau_ma || o.nha_thau_ten || '—' },
-  tai_trong_xe: { label: 'Tải Trọng Xe', get: o => o.tai_trong_xe ? (Number(o.tai_trong_xe).toLocaleString('vi-VN') + ' tấn') : '—' }
+  tai_trong_xe: { label: 'Loại xe', get: o => loaiXeDisplay(o.tai_trong_xe) }
 };
 
 function getFilteredOrders(excludeColKey) {
@@ -2581,8 +2611,11 @@ function getFilteredOrders(excludeColKey) {
       if (!hay.includes(q)) return false;
     }
     if (from || to) {
-      if (!o.created_at) return false;
-      const day = o.created_at.slice(0,10);
+      // Lọc theo Ngày Giao Hàng (đúng cột hiển thị trong bảng), không theo
+      // ngày tạo/nhập đơn (created_at) — nếu không, đơn giao 9/11 nhập vào
+      // hệ thống ngày 26/11 vẫn lọt vào khoảng 25/11–31/12.
+      if (!o.ngay_giao_hang) return false;
+      const day = String(o.ngay_giao_hang).slice(0,10);
       if (from && day < from) return false;
       if (to && day > to) return false;
     }
@@ -2606,7 +2639,7 @@ function getFilteredOrders(excludeColKey) {
 // giữ nguyên thứ tự gốc.
 function orderSortValue(key, o) {
   if (key === 'ngay_giao_hang') return o.ngay_giao_hang || null;
-  if (key === 'tai_trong_xe') { const n = Number(o.tai_trong_xe); return o.tai_trong_xe && !isNaN(n) ? n : null; }
+  if (key === 'tai_trong_xe') { const n = loaiXeNum(o.tai_trong_xe); if (n !== null) return n; const t = loaiXeText(o.tai_trong_xe); return t || null; }
   const v = ORDER_FILTER_COLUMNS[key].get(o);
   return v && v !== '—' ? v : null;
 }
@@ -2620,6 +2653,8 @@ function sortOrdersForTable(list) {
     .sort((a, b) => {
       // Ô trống luôn nằm cuối, bất kể đang sort A→Z hay Z→A.
       if (a.v === null || b.v === null) return (a.v === null) - (b.v === null);
+      // Loại xe: số (tấn) xếp trước chữ (Cẩu…) khi A→Z.
+      if (typeof a.v !== typeof b.v) return (typeof a.v === 'number' ? -1 : 1) * dir;
       if (typeof a.v === 'number') return (a.v - b.v) * dir;
       return (key === 'ngay_giao_hang' ? (a.v < b.v ? -1 : a.v > b.v ? 1 : 0) : collator.compare(a.v, b.v)) * dir;
     })
@@ -2874,14 +2909,18 @@ function openColFilterPopover(key, btnEl) {
   btnEl.classList.add('active-btn');
 }
 
+// Dòng TỔNG ở cuối bảng Đơn Hàng (thay cho 4 card KPI cũ): mỗi số nằm thẳng
+// dưới cột tương ứng, luôn bám đáy khung bảng.
 function renderKpis(orders) {
-  const totalRev = orders.reduce((s, o) => s + (Number(o.tong_ban)||0), 0);
-  const totalCost = orders.reduce((s, o) => s + (Number(o.tong_mua)||0), 0);
-  const net = totalRev - totalCost;
-  document.getElementById('kpiTotalOrders').textContent = orders.length.toLocaleString('vi-VN');
-  document.getElementById('kpiTotalRevenue').textContent = formatCurrency(totalRev);
-  document.getElementById('kpiTotalCost').textContent = formatCurrency(totalCost);
-  const el = document.getElementById('kpiNetProfit');
+  const sum = k => orders.reduce((s, o) => s + (Number(o[k]) || 0), 0);
+  const net = sum('tong_ban') - sum('tong_mua');
+  document.getElementById('ordersTableFoot').hidden = !orders.length;
+  document.getElementById('sumOrders').textContent = orders.length.toLocaleString('vi-VN');
+  document.getElementById('sumCuocMua').textContent = formatCurrency(sum('cuoc_mua'));
+  document.getElementById('sumPsMua').textContent = formatCurrency(sum('phat_sinh_mua'));
+  document.getElementById('sumCuocBan').textContent = formatCurrency(sum('cuoc_ban'));
+  document.getElementById('sumPsBan').textContent = formatCurrency(sum('phat_sinh_ban'));
+  const el = document.getElementById('sumProfit');
   el.textContent = formatCurrency(net);
   el.style.color = net < 0 ? 'var(--color-accent-red)' : '';
 }
@@ -2916,7 +2955,7 @@ function renderOrdersTable(orders) {
       <td class="cell-route">${escHtml(o.tinh_nhan||'—')}</td>
       <td class="cell-muted">${escHtml(o.bks||'—')}</td>
       <td class="cell-muted">${escHtml(ntMaDisplay)}</td>
-      <td class="cell-muted">${o.tai_trong_xe ? Number(o.tai_trong_xe).toLocaleString('vi-VN') + ' tấn' : '—'}</td>
+      <td class="cell-muted">${escHtml(loaiXeDisplay(o.tai_trong_xe))}</td>
       <td class="text-right">${formatCurrency(o.cuoc_mua)}</td>
       <td class="text-right">${formatCurrency(o.phat_sinh_mua)}</td>
       <td class="text-right">${formatCurrency(o.cuoc_ban)}</td>
@@ -2947,7 +2986,7 @@ function renderDashboard() { const f = getFilteredOrders(); renderKpis(f); rende
    EXPORT (CSV — dùng làm template để nhập lại)
    ============================================================ */
 const EXPORT_HEADERS = [
-  'Bill VIT','Ngày Giao Hàng','Khách Hàng','Nhà Thầu','Mã Nhà Thầu','BKS','Tải Trọng Xe(tấn)','Nhân Viên',
+  'Bill VIT','Ngày Giao Hàng','Khách Hàng','Nhà Thầu','Mã Nhà Thầu','BKS','Loại Xe','Nhân Viên',
   'Bill KH','Bill Đối Tác','Kho Lấy Hàng','Tỉnh Gửi','Phường Gửi','Người Gửi','ĐT Gửi',
   'Tên Nhận','SĐT Nhận','Địa Chỉ Nhận','Tỉnh Nhận','Phường Nhận',
   'Sản Phẩm','Khối Lượng(kg)','Số Kiện',
@@ -2958,7 +2997,7 @@ function getExportData() {
   return sortOrdersForTable(getFilteredOrders()).map(o => ({
     'Bill VIT': o.bill_vit, 'Ngày Giao Hàng': o.ngay_giao_hang ? formatDateVN(o.ngay_giao_hang) : '',
     'Khách Hàng': o.khach_hang_name, 'Nhà Thầu': o.nha_thau_ten, 'Mã Nhà Thầu': o.nha_thau_ma, 'BKS': o.bks,
-    'Tải Trọng Xe(tấn)': o.tai_trong_xe,
+    'Loại Xe': loaiXeExcel(o.tai_trong_xe),
     'Nhân Viên': o.nhan_vien, 'Bill KH': o.bill_khach_hang, 'Bill Đối Tác': o.bill_doi_tac,
     'Kho Lấy Hàng': o.kho_lay_hang, 'Tỉnh Gửi': o.tinh_gui, 'Phường Gửi': o.phuong_gui,
     'Người Gửi': o.nguoi_gui, 'ĐT Gửi': o.dt_gui, 'Tên Nhận': o.ten_nhan, 'SĐT Nhận': o.sdt_nhan,
@@ -3063,7 +3102,7 @@ async function exportOrdersProfitLossReport() {
     ws.getCell(`D${row}`).value = o.nha_thau_ma || '';
     ws.getCell(`E${row}`).value = o.bill_vit || '';
     ws.getCell(`F${row}`).value = `Cước vận chuyển từ ${o.phuong_gui || ''}, ${o.tinh_gui || ''} - ${o.phuong_nhan || ''}, ${o.tinh_nhan || ''}`;
-    ws.getCell(`G${row}`).value = o.tai_trong_xe || 0;
+    ws.getCell(`G${row}`).value = loaiXeExcel(o.tai_trong_xe) || 0;
     ws.getCell(`H${row}`).value = Number(o.cuoc_mua) || 0;
     ws.getCell(`I${row}`).value = Number(o.phat_sinh_mua) || 0;
     ws.getCell(`J${row}`).value = { formula: `H${row}+I${row}` };
@@ -3128,6 +3167,8 @@ async function readFileAsRows(file) {
         const wb = XLSX.read(e.target.result, { type: 'array' });
         const sheet = wb.Sheets[wb.SheetNames[0]];
         const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+        // File cũ dùng tiêu đề "Tải Trọng Xe(tấn)" → coi như cột "Loại Xe"
+        rows.forEach(r => { if (r['Loại Xe'] === undefined && r['Tải Trọng Xe(tấn)'] !== undefined) r['Loại Xe'] = r['Tải Trọng Xe(tấn)']; delete r['Tải Trọng Xe(tấn)']; });
         resolve(rows);
       } catch(err) { reject(err); }
     };
@@ -3175,7 +3216,7 @@ let importPreviewRows = [];
 
 const IMPORT_PREVIEW_COLS = [
   ['Bill VIT', 'Bill VIT'], ['Ngày Giao Hàng', 'Ngày Giao Hàng'], ['Khách Hàng', 'Khách Hàng *'],
-  ['Nhà Thầu', 'Nhà Thầu'], ['Mã Nhà Thầu', 'Mã NT'], ['BKS', 'BKS'], ['Tải Trọng Xe(tấn)', 'Tải Trọng(tấn)'],
+  ['Nhà Thầu', 'Nhà Thầu'], ['Mã Nhà Thầu', 'Mã NT'], ['BKS', 'BKS'], ['Loại Xe', 'Loại Xe'],
   ['Nhân Viên', 'Nhân Viên'], ['Bill KH', 'Bill KH'], ['Bill Đối Tác', 'Bill Đối Tác'],
   ['Kho Lấy Hàng', 'Kho Lấy Hàng'], ['Tỉnh Gửi', 'Tỉnh Gửi *'], ['Phường Gửi', 'Phường Gửi'],
   ['Người Gửi', 'Người Gửi'], ['ĐT Gửi', 'ĐT Gửi'], ['Tên Nhận', 'Tên Nhận'], ['SĐT Nhận', 'SĐT Nhận'],
@@ -3299,7 +3340,7 @@ async function commitImportRows(rows) {
       khach_hang_id: kh.id, khach_hang_name: kh.ten_kh,
       nha_thau_id: nt ? nt.id : null, nha_thau_ten: nt ? nt.ten_nha_thau : '', nha_thau_ma: nt ? nt.ma_nha_thau : '',
       bks: String(row['BKS'] || '').trim(),
-      tai_trong_xe: Number(row['Tải Trọng Xe(tấn)']) || 0,
+      tai_trong_xe: parseLoaiXeInput(row['Loại Xe']),
       nhan_vien: String(row['Nhân Viên'] || '').trim(),
       bill_khach_hang: String(row['Bill KH'] || '').trim(),
       bill_doi_tac: String(row['Bill Đối Tác'] || '').trim(),
@@ -3394,7 +3435,7 @@ const BK_KH_FIELDS = [
   { key: 'ngay',     header: 'ngày',            value: o => bkDateValue(o.ngay_giao_hang) },
   { key: 'diemDi',   header: 'điểm đi',         value: o => o.kho_lay_hang || '' },
   { key: 'diemDen',  header: 'điểm đến',        value: o => o.dia_chi_nhan || '' },
-  { key: 'loaiXe',   header: 'loại xe',         value: o => Number(o.tai_trong_xe) || '' },
+  { key: 'loaiXe',   header: 'loại xe',         value: o => loaiXeExcel(o.tai_trong_xe) },
   { key: 'bks',      header: 'bks',             value: o => o.bks || '' },
   { key: 'cuoc',     header: 'cước vận chuyển', value: o => Number(o.cuoc_ban) || 0 },
   { key: 'phatSinh', header: 'phát sinh',       value: o => Number(o.phat_sinh_ban) || 0 },

@@ -97,19 +97,6 @@ button,input,select,textarea{font-family:inherit;}
 .main-container{width:100%;padding:26px 32px 48px;}
 .card{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg);box-shadow:var(--shadow-sm);}
 
-/* ---- KPI ---- */
-.kpi-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:20px;}
-.kpi-card{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg);box-shadow:var(--shadow-sm);padding:22px;display:flex;align-items:center;gap:16px;transition:box-shadow .2s;}
-.kpi-card:hover{box-shadow:var(--shadow-md);}
-.kpi-icon{width:50px;height:50px;border-radius:var(--radius-md);display:flex;align-items:center;justify-content:center;flex-shrink:0;}
-.kpi-icon-blue{background:var(--color-primary-light);color:var(--color-primary);}
-.kpi-icon-green{background:var(--color-accent-green-light);color:var(--color-accent-green);}
-.kpi-icon-red{background:var(--color-accent-red-light);color:var(--color-accent-red);}
-.kpi-icon-navy{background:#EEE6FA;color:#6A3FB0;}
-.kpi-body{display:flex;flex-direction:column;gap:4px;min-width:0;}
-.kpi-label{font-size:11.5px;font-weight:600;color:var(--color-text-muted);text-transform:uppercase;letter-spacing:.5px;}
-.kpi-value{font-family:var(--font-display);font-size:21px;font-weight:700;color:var(--color-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-
 /* ---- TOOLBAR (tìm kiếm + lọc của trang đang xem, nằm trong topbar — tương
    đương .tb-search/.tb-filters/.tb-doc của web Lương Lái Xe) ---- */
 .toolbar{display:flex;align-items:center;flex:1;min-width:0;flex-wrap:wrap;gap:10px 14px;}
@@ -285,7 +272,7 @@ button,input,select,textarea{font-family:inherit;}
 #appbar{position:sticky;top:0;z-index:100;height:var(--appbar-h);flex:none;
   display:flex;align-items:stretch;gap:0;background:var(--color-surface);border-bottom:1px solid var(--color-border);
   padding:0 20px;box-shadow:var(--shadow-sm);}
-.nav-brand{display:flex;align-items:center;gap:10px;flex:none;width:170px;text-decoration:none;color:inherit;overflow:hidden;cursor:default;}
+.nav-brand{display:flex;align-items:center;gap:10px;flex:none;width:auto;margin-right:14px;text-decoration:none;color:inherit;overflow:hidden;cursor:default;}
 .nav-logo{height:26px;width:auto;flex:none;object-fit:contain;display:block;}
 .nav-brand-name{font-size:15px;font-weight:700;color:var(--color-text);white-space:nowrap;}
 .brand-fallback{display:flex;align-items:center;}
@@ -440,7 +427,6 @@ select.cell-input{padding-right:4px;}
 
 /* ---- RESPONSIVE ---- */
 @media(max-width:1080px){
-  .kpi-grid{grid-template-columns:repeat(2,1fr);}
   .form-grid-2{grid-template-columns:1fr;gap:0;}
 }
 /* Dưới 880px (cùng mốc với ../styles.css để thanh menu 2 app co giống hệt
@@ -462,7 +448,6 @@ select.cell-input{padding-right:4px;}
   .form-row-2,.form-row-3{grid-template-columns:1fr;}
 }
 @media(max-width:560px){
-  .kpi-grid{grid-template-columns:1fr;}
   .toolbar{flex-direction:column;align-items:stretch;}
   .toolbar-filters{flex-direction:column;align-items:stretch;}
   .filter-combo .filter-select{width:100%;}
@@ -597,3 +582,10 @@ a.nav-item{text-decoration:none;color:inherit;box-sizing:border-box;}
 .modal-body{padding:12px 24px 8px;}
 .modal-footer{border-top:none;padding:10px 24px 22px;}
 .modal label,.form-group label{font-size:12px;font-weight:600;color:var(--color-text-muted);}
+
+/* Bảng Đơn Hàng: khung bảng tự cuộn dọc + ngang; tiêu đề dính trên, dòng TỔNG dính đáy
+   khung (đáy màn hình) — thanh cuộn ngang cũng luôn nằm sát đáy màn hình. */
+#viewOrders .table-scroll{overflow:auto;max-height:calc(100vh - var(--appbar-h) - var(--topnav-height) - 130px);}
+#ordersTable thead th{position:sticky;top:0;z-index:3;}
+#ordersTable tfoot td{position:sticky;bottom:0;z-index:3;background:var(--thead-bg);color:var(--color-text);font-size:12.5px;font-weight:600;padding:10px 7px;white-space:nowrap;border-top:2px solid var(--thead-border);}
+#ordersTable tfoot[hidden]{display:none;}

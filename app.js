@@ -151,6 +151,42 @@ function allowanceTripsFor(type, project, trips){
   const drivers = allowanceDriversFor(type, project);
   return drivers ? base.filter(t=>drivers.includes(t.driverCode)) : base;
 }
+// MỨC TỐI ĐA / THÁNG (01/12/2026) của loại "Theo ngày công": mỗi lái xe nhận tối
+// đa đúng số này trong 1 kỳ, dù chạy bao nhiêu ngày, bao nhiêu dự án. Để trống =
+// không giới hạn (null).
+function allowanceCapOf(at){
+  if(!at || at.unit!=='perDay') return null;
+  const v = safeNum(at.maxAmount);
+  return v>0 ? v : null;
+}
+// Cộng lần lượt từng ngày công (mọi dự án, theo thứ tự ngày) tới khi chạm mức tối
+// đa — ngày sau đó 0đ, ngày chạm mức chỉ nhận phần còn thiếu. "trips": chuyến trong
+// 1 kỳ của ĐÚNG 1 lái xe. Trả về Map "dự án|ngày" -> số tiền được nhận.
+function perDayAllocation(at, trips){
+  const cap = allowanceCapOf(at);
+  let left = cap===null ? Infinity : cap;
+  const entries = [];
+  distinct(trips.filter(t=>!isOffTrip(t)).map(t=>t.project)).forEach(project=>{
+    const rate = allowanceRateFor(at, project);
+    if(rate===null) return;
+    distinct(allowanceTripsFor(at, project, trips).map(t=>t.date)).forEach(date=>entries.push({ project, date, rate }));
+  });
+  entries.sort((a,b)=>String(a.date).localeCompare(String(b.date)) || String(a.project).localeCompare(String(b.project)));
+  const map = new Map();
+  entries.forEach(e=>{ const amount = Math.min(e.rate, left); left -= amount; map.set(e.project+'|'+e.date, amount); });
+  return map;
+}
+// Số tiền được nhận của 1 dự án trong bảng phân bổ trên
+function perDayProjectAmount(map, project){
+  let sum = 0;
+  map.forEach((amount, key)=>{ if(key.slice(0, key.lastIndexOf('|'))===String(project)) sum += amount; });
+  return sum;
+}
+// Kho đã có cột mức tối đa chưa (file nâng cấp SQL)
+function allowanceCapDbReady(){
+  return storageMode!=='supabase' || !state.allowanceTypes.length || state.allowanceTypes.some(t=>'maxAmount' in t);
+}
+const ALLOWANCE_CAP_SQL_HINT = 'cần chạy file nang_cap_2026-12-01b_phu_cap_toi_da.sql trong Supabase (SQL Editor) một lần';
 // Phụ cấp "mỗi chuyến theo km × tải trọng xe" (vd Phụ cấp ăn của NTF) — mỗi
 // dự án có 1 bảng bậc thang km × tải trọng RIÊNG (rates[project] = {tiers,
 // brackets}, đúng cấu trúc như 1 khu vực của khách hàng "Theo km" — xem
@@ -731,7 +767,8 @@ function tripUnitPrice(trip){
    (trip.overlapReview = {status, sig, matchIds, by, at}) và tự mất hiệu lực khi
    chuyến đổi ngày/lái xe/khách/điểm đến, hoặc mọi chuyến đối chiếu lúc duyệt không
    còn trùng nữa — khi đó được gợi ý lại từ đầu. */
-const OVERLAP_FROM = '2026-11-01'; // chuyến trước ngày này không xét, để kỳ cũ không bị đổi số
+// Xét MỌI kỳ chưa chốt (đang xem kỳ nào thì gợi ý chuyến kỳ đó, yêu cầu người dùng
+// ngày 01/12/2026); kỳ đã chốt không gợi ý. Chuông giữ ô thông báo tới khi chốt kỳ.
 // Khoá so sánh địa danh: bỏ dấu, chữ thường, bỏ ký tự thừa ("Thanh Hoá" = "thanh hóa")
 function overlapPlaceKey(s){
   return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[đĐ]/g,'d')
@@ -747,7 +784,7 @@ function overlapCustomerOf(project){
 function overlapEligible(t){
   const cust = overlapCustomerOf(t.project);
   if(!cust || !isSurgeTrip(t) || t.surgeZone!=='outer' || t.status===TRIP_CANCELLED) return null;
-  if(String(t.date||'') < OVERLAP_FROM || !overlapPlaceKey(t.destination)) return null;
+  if(!overlapPlaceKey(t.destination)) return null;
   const st = surgeOuterKmStatus(cust, t);
   if(st && st.over) return null; // vượt ngưỡng km: tính theo bậc thang km, không đụng tới
   return { cust, hasKm: !!st };
@@ -1395,13 +1432,17 @@ function calcPhuCap(driver, trips, period){
         total += amount;
       });
     } else if(at.unit==='perDay'){
+      const cap = allowanceCapOf(at);
+      const alloc = cap===null ? null : perDayAllocation(at, trips);
       projectsRun.forEach(project=>{
         const rate = allowanceRateFor(at, project);
         if(rate===null) return;
         const days = tripDaysCount(allowanceTripsFor(at, project, trips));
         if(days<=0) return;
-        const amount = rate * days;
-        lines.push({ atId: at.id, project, name: `${at.name} (${project})`, target: driver.code, unit:at.unit, qty:days, rate, amount });
+        const amount = alloc ? perDayProjectAmount(alloc, project) : rate * days;
+        const line = { atId: at.id, project, name: `${at.name} (${project})`, target: driver.code, unit:at.unit, qty:days, rate, amount };
+        if(amount < rate * days){ line.capped = true; line.cap = cap; }
+        lines.push(line);
         total += amount;
       });
     } else if(at.unit==='perOccurrence'){
@@ -2333,7 +2374,7 @@ const SUPA_FIELD_MAP = {
   vehicles: { vehicleType:'vehicle_type',
     fuelManagement:'fuel_management', fuelNorm:'fuel_norm' },
   routes: { routeName:'route_name', surchargePrice:'surcharge_price' },
-  allowanceTypes: { minDays:'min_days', standardDays:'standard_days', onceOnly:'once_only', driversByProject:'drivers_by_project' },
+  allowanceTypes: { minDays:'min_days', standardDays:'standard_days', onceOnly:'once_only', driversByProject:'drivers_by_project', maxAmount:'max_amount' },
   allowanceConfigs: { targetType:'target_type', targetId:'target_id', allowanceTypeId:'allowance_type_id' },
   allowanceUsage: { targetType:'target_type', targetId:'target_id', allowanceTypeId:'allowance_type_id' },
   trips: { tripCode:'trip_code', driverCode:'driver_code', kmRegion:'km_region', surgeZone:'surge_zone',
@@ -3009,7 +3050,7 @@ const AUDIT_COLS = {
   is_admin:'Admin', active:'Đang hoạt động', department:'Phòng ban', email:'Email', full_name:'Họ tên',
   can_view:'Xem', can_create:'Thêm', can_edit:'Sửa', can_delete:'Xoá', can_export:'Xuất file',
   resigned_period:'Tháng nghỉ việc', vd_customer_id:'Nối khách hàng', file_name:'Tên file',
-  surge_overlap_amount:'Giá tăng cường trùng điểm', overlap_review:'Duyệt trùng điểm',
+  surge_overlap_amount:'Giá tăng cường trùng điểm', overlap_review:'Duyệt trùng điểm', max_amount:'Mức tối đa/tháng',
 };
 const auditState = { rows:[], loading:false, done:false, error:'', loaded:false,
   f:{ table:'', user:'', action:'', from:'', to:'', q:'' } };
@@ -4369,7 +4410,7 @@ function renderPayrollRow(r){
         }, hit && hit.trips)}
         ${renderPayrollSubrow(key, 'phucap', 'Phụ cấp', `${r.phuCapLines.length} khoản`, r.phuCap, ()=>`
           <table><thead><tr><th>Loại</th><th class="num">SL</th><th class="num">Đơn giá</th><th class="num">Thành tiền</th></tr></thead>
-          <tbody>${r.phuCapLines.length ? r.phuCapLines.map(l=>`<tr><td>${esc(l.name)}</td>
+          <tbody>${r.phuCapLines.length ? r.phuCapLines.map(l=>`<tr><td>${esc(l.name)}${l.capped?` <span class="badge neutral" title="Tổng phụ cấp này của lái xe trong kỳ đã chạm mức tối đa, phần vượt không cộng thêm">Tối đa ${fmtMoney(l.cap)}/tháng</span>`:''}</td>
             <td class="num">${l.qty}</td><td class="num">${fmtMoney(l.rate)}</td><td class="num">${fmtMoney(l.amount)}</td></tr>`).join('')
             : '<tr><td colspan="4" class="muted">Không có</td></tr>'}</tbody></table>`, hit && hit.phucap)}
         ${renderPayrollSubrow(key, 'fuel', 'Thưởng/phạt nhiên liệu', 'Xe khoán dầu', r.thuong, ()=>`
@@ -4564,7 +4605,8 @@ function exportPayrollXlsx(){
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(tripsAoa), 'Chi tiet chuyen');
 
   const allowAoa = [['Mã LX','Loại phụ cấp','Đơn vị tính','Số lượng','Đơn giá','Thành tiền']];
-  rows.forEach(r=>r.phuCapLines.forEach(l=>allowAoa.push([r.driver.code, l.name, unitLabel(l.unit), l.qty,
+  rows.forEach(r=>r.phuCapLines.forEach(l=>allowAoa.push([r.driver.code,
+    l.capped ? `${l.name} — đã đạt tối đa ${fmtMoney(l.cap)}/tháng` : l.name, unitLabel(l.unit), l.qty,
     Math.round(l.rate), Math.round(l.amount)])));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(allowAoa), 'Phu cap');
 
@@ -4826,7 +4868,13 @@ function bcLineEntries(line, key, trips){
   if(at.unit==='perDay' || at.unit==='perProratedMonth'){
     const dates = distinct(pTrips.map(t=>t.date)).sort();
     const limit = at.unit==='perProratedMonth' ? (safeNum(at.standardDays) || 26) : dates.length;
-    return dates.slice(0, limit).map(d=>{ const t = bcDayAnchor(pTrips, d, project); return { tripId: t ? t.id : null, amount: rate }; });
+    // Dòng bị chặn mức tối đa: ghi đủ đơn giá cho các ngày đầu tới khi hết số tiền được nhận
+    let left = line.capped ? safeNum(line.amount) : Infinity;
+    return dates.slice(0, limit).map(d=>{
+      const t = bcDayAnchor(pTrips, d, project);
+      const amount = Math.min(rate, left); left -= amount;
+      return { tripId: t ? t.id : null, amount };
+    });
   }
   return whole();
 }
@@ -5380,14 +5428,25 @@ function tripFixedSalaryAmount(trip, cache){
 // bảng (renderTrips) cần khử trùng theo ngày CHỈ với phần perDay/
 // perProratedMonth — phần perTripByKmCapacity vốn đã riêng theo từng chuyến,
 // cộng thẳng không trùng.
-function tripMealAllowanceParts(trip){
+function tripMealAllowanceParts(trip, capCache){
   if(isOffTrip(trip)) return { dayAmount:null, tripAmount:0, any:false };
+  const cache = capCache || {};
   let dayAmount = null, tripAmount = 0, any = false;
   state.allowanceTypes.forEach(at=>{
     if(!String(at.name||'').toLowerCase().includes('ăn')) return;
     if(at.unit==='perDay'){
       const rate = allowanceRateFor(at, trip.project);
-      if(rate!=null && allowanceAppliesToDriver(at, trip.project, trip.driverCode)){ dayAmount = (dayAmount||0) + rate; any = true; }
+      if(rate!=null && allowanceAppliesToDriver(at, trip.project, trip.driverCode)){
+        let amount = rate;
+        // Có mức tối đa/tháng: ngày đã vượt mức hiện 0, khớp với Bảng lương
+        if(allowanceCapOf(at)!==null){
+          const period = getPeriod(trip.date), key = at.id+'|'+trip.driverCode+'|'+period;
+          const map = cache[key] || (cache[key] = perDayAllocation(at,
+            state.trips.filter(t=>t.driverCode===trip.driverCode && getPeriod(t.date)===period && t.status!==TRIP_CANCELLED)));
+          amount = map.get(trip.project+'|'+trip.date) || 0;
+        }
+        dayAmount = (dayAmount||0) + amount; any = true;
+      }
     }else if(at.unit==='perTripByKmCapacity'){
       const amt = tripAllowanceByKmCapacity(at, trip);
       if(amt>0){ tripAmount += amt; any = true; }
@@ -5474,12 +5533,12 @@ function tripsFilteredExcept(excludeKey){
 // Tính trước baseRate/price/mealRate cho 1 danh sách chuyến — dùng chung
 // cho cả vẽ bảng và liệt kê giá trị unique của 3 cột tiền.
 function computeTripRows(trips){
-  const coDinhCache = {};
+  const coDinhCache = {}, mealCapCache = {};
   return trips.map(t=>{
     const isPointRow = tripTypeOf(t)==='point';
     const price = isPointRow ? tripPointDropAmount(t) : tripUnitPrice(t);
     const baseRate = tripFixedSalaryAmount(t, coDinhCache);
-    const meal = tripMealAllowanceParts(t);
+    const meal = tripMealAllowanceParts(t, mealCapCache);
     // mealRate: tổng hiện ở cột "Tiền ăn" trên dòng này — mealDayAmount/
     // mealTripAmount tách riêng để cộng tổng cuối bảng đúng (xem renderTrips).
     const mealRate = meal.any ? (meal.dayAmount||0) + meal.tripAmount : null;
@@ -5614,7 +5673,7 @@ function renderTrips(){
     <div class="tablewrap"><table>
       <thead><tr>${tripBulkDeleteRequested?`<th style="width:32px;"><input type="checkbox" id="trip-select-all"${allSelected?' checked':''}></th>`:''}${thFilter('Ngày','date')}<th class="nowrap">Lái xe</th>${thFilter('Biển số','plate')}${thFilter('Khách hàng — Chi tiết','detail')}
         ${thFilter('Điểm đi → đến','place')}${thFilter('Điểm đi','origin')}${thFilter('Điểm đến','dest')}${thFilter('Loại','types')}${thFilter('Lương cố định','base','num')}${thFilter('Lương chuyến','price','num')}${thFilter('Tiền ăn','meal','num')}<th></th></tr></thead>
-      <tbody>${rowsData.map(({t, isPointRow, price, baseRate, mealRate, cancelled})=>`<tr class="trip-row ${price===null?'row-warn':''}${cancelled?' row-muted':''}" data-row-id="${esc(t.id)}">
+      <tbody>${rowsData.map(({t, isPointRow, price, baseRate, mealRate, cancelled}, i)=>`${i && rowsData[i-1].t.date!==t.date?`<tr class="day-gap" aria-hidden="true"><td colspan="${tripBulkDeleteRequested?13:12}"></td></tr>`:''}<tr class="trip-row ${price===null?'row-warn':''}${cancelled?' row-muted':''}${i+1<rowsData.length && rowsData[i+1].t.date!==t.date?' day-end':''}" data-row-id="${esc(t.id)}">
           ${tripBulkDeleteRequested?`<td><input type="checkbox" class="trip-select" data-id="${t.id}"${selectedTripIds.has(t.id)?' checked':''}></td>`:''}
           <td>${fmtDate(t.date)}</td>
           <td class="nowrap">${esc((driverByCode(t.driverCode)||{}).name || t.driverCode)}${driverByCode(t.driverCode)?'':' <span class="badge warn">?</span>'}</td>
@@ -6609,12 +6668,18 @@ function allowanceLinesForDriver(driverCode, period){
       // "Theo ngày công" tự tính từ Chuyến đi — tách riêng 1 dòng CHO MỖI dự
       // án lái xe có chạy trong kỳ (đúng đơn giá của dự án đó), không gộp về
       // 1 dự án duy nhất nữa (xem calcPhuCap).
+      const alloc = allowanceCapOf(type)===null ? null : perDayAllocation(type, trips);
       projectsRun.forEach(project=>{
         const rate = allowanceRateFor(type, project);
         if(rate==null) return;
         const days = tripDaysCount(trips.filter(t=>t.project===project));
         if(days<=0) return;
-        lines.push({ config:c, type, rate, auto:true, key:null, savedId:null, savedQty:days, qty:days, project });
+        const line = { config:c, type, rate, auto:true, key:null, savedId:null, savedQty:days, qty:days, project };
+        if(alloc && allowanceAppliesToDriver(type, project, driverCode)){
+          const amount = perDayProjectAmount(alloc, project);
+          if(amount < rate * days){ line.amount = amount; line.cap = allowanceCapOf(type); }
+        }
+        lines.push(line);
       });
       return;
     }
@@ -6641,7 +6706,7 @@ function allowanceUsageDriverRows(period){
     .filter(r=>r.lines.length && (r.driver.status!==STATUS_RESIGNED || r.lines.some(l=>l.auto || l.savedQty)))
     .sort((a,b)=> String(a.driver.code).localeCompare(String(b.driver.code)));
 }
-function lineAmount(l){ return safeNum(l.rate) * safeNum(l.qty); }
+function lineAmount(l){ return l.amount!=null ? l.amount : safeNum(l.rate) * safeNum(l.qty); }
 
 function renderAllowanceUsage(){
   const f = filters.usage;
@@ -6688,7 +6753,7 @@ function renderAllowanceDriverRow(r){
         <td class="num">${l.auto
           ? `${l.qty} <span class="muted">(tự động)</span>`
           : `<input type="text" inputmode="numeric" id="usage-${esc(idSafe(l.key))}" class="qty-input${l.qty!==l.savedQty?' dirty':''}" data-usage-key="${esc(l.key)}" value="${l.qty}">`}</td>
-        <td class="num">${fmtMoney(lineAmount(l))}</td></tr>`).join('')}</tbody></table>
+        <td class="num">${fmtMoney(lineAmount(l))}${l.cap?`<br><span class="badge neutral">Tối đa ${fmtMoney(l.cap)}/tháng</span>`:''}</td></tr>`).join('')}</tbody></table>
       ${usageSkippedHtml(r.driver.code)}
     </td></tr>`);
   }
@@ -8845,7 +8910,7 @@ function renderAllowanceProjectRow(project, allTypes, q, custMatched){
     out.push(`<tr class="expand-row"><td></td><td colspan="2">
       <table><thead><tr><th>Tên phụ cấp</th><th>Đơn vị tính</th><th>Đơn giá</th><th class="num">Áp dụng</th><th></th></tr></thead>
       <tbody>${shown.length ? shown.map(t=>`<tr><td>${esc(t.name)}</td><td>${esc(unitLabel(t.unit))}</td>
-        <td>${allowanceRateSummaryForProject(t, project)}</td>
+        <td>${allowanceRateSummaryForProject(t, project)}${allowanceCapOf(t)?` <span class="muted">· tối đa ${fmtMoney(allowanceCapOf(t))}/tháng</span>`:''}</td>
         <td class="num muted">Tự động</td>
         <td><button class="btn sm" data-edittype="${t.id}">Sửa</button> <button class="btn sm" data-duptype="${t.id}" title="Tạo loại phụ cấp mới y hệt loại này (VD cho khách hàng khác)">Nhân bản</button> <button class="btn sm danger" data-deltype="${t.id}">Xoá</button></td></tr>`).join('')
         : `<tr><td colspan="5" class="empty">Không có</td></tr>`}
@@ -9024,6 +9089,10 @@ function openTypeModal(rec, copyFrom){
     if(unit==='perPeriodMinDays') return `<div class="modal-field"><label for="m-mindays">Số ngày công tối thiểu (vượt qua mới nhận trọn)</label><input type="number" min="0" step="1" id="m-mindays" value="${t.minDays!=null?t.minDays:15}"></div>
       <div class="modal-field full checkrow"><input type="checkbox" id="m-onceonly"${t.onceOnly?' checked':''}><label for="m-onceonly">Chỉ tính 1 lần/kỳ dù lái xe chạy nhiều dự án đều đủ điều kiện (VD Phụ cấp điện thoại — lái xe chỉ có 1 số điện thoại, không nhân theo số dự án)</label></div>`;
     if(unit==='perProratedMonth') return `<div class="modal-field"><label for="m-stddays">Số ngày công chuẩn/tháng</label><input type="number" min="1" step="1" id="m-stddays" value="${t.standardDays!=null?t.standardDays:26}"></div>`;
+    if(unit==='perDay') return `<div class="modal-field full"><label for="m-maxamount">Mức tối đa mỗi lái xe / tháng (đ)</label>${moneyInputHtml('m-maxamount', t.maxAmount, allowanceCapDbReady()?'placeholder="Để trống = không giới hạn"':'disabled')}
+      <div class="hint">${allowanceCapDbReady()
+        ? 'Dù chạy bao nhiêu ngày, bao nhiêu dự án, tổng phụ cấp này của 1 lái xe trong tháng không vượt quá số này. Để trống = không giới hạn.'
+        : `Chưa dùng được — ${ALLOWANCE_CAP_SQL_HINT}.`}</div></div>`;
     return '';
   }
   function kmProjectGridHtml(){
@@ -9183,6 +9252,7 @@ function openTypeModal(rec, copyFrom){
         ? 'Áp dụng theo dự án chạy nhiều ngày nhất của lái xe trong kỳ, khớp bảng đơn giá bên dưới, nhưng mỗi kỳ vẫn phải vào "Chấm công phụ cấp" nhập số giờ/lần phát sinh (không tự đếm được).'
         : 'Áp dụng theo đúng dự án lái xe thực chạy trong kỳ, khớp bảng đơn giá bên dưới.';
     $('m-extra-fields').innerHTML = extraFieldsHtml(unit);
+    bindMoneyInputs($('m-extra-fields'));
     $('m-rates-wrap').innerHTML = ratesTableHtml(unit);
     setModalWide(true);
     if(unit==='perTripByKmCapacity') bindKmProjectGrid();
@@ -9240,7 +9310,15 @@ function openTypeModal(rec, copyFrom){
       data.onceOnly = $('m-onceonly').checked;
     }
     if(unit==='perProratedMonth') data.standardDays = safeNum($('m-stddays').value) || 26;
-    if(rec) await updateDoc('allowanceTypes', rec.id, data); else await addDoc('allowanceTypes', data);
+    // Mức tối đa: kho chưa nâng cấp thì KHÔNG gửi trường này, nếu không lưu sẽ lỗi.
+    // Đổi sang đơn vị tính khác thì xoá mức đã nhập.
+    if(allowanceCapDbReady()){
+      const max = unit==='perDay' ? readMoney('m-maxamount') : null;
+      if(unit==='perDay' || (rec && rec.maxAmount!=null) || (copyFrom && !rec)) data.maxAmount = max>0 ? max : null;
+    }
+    try{
+      if(rec) await updateDoc('allowanceTypes', rec.id, data); else await addDoc('allowanceTypes', data);
+    }catch(e){ modalError('Chưa lưu được: ' + ((e && e.message) || e)); return; }
     closeModal();
     toast(rec ? 'Đã cập nhật loại phụ cấp — áp dụng ngay cho mọi đối tượng liên quan.' : 'Đã thêm loại phụ cấp.');
   };
@@ -9312,7 +9390,7 @@ function renderGuide(){
         ${rule('Phụ cấp đường dài (khách Theo km)', `Mức tháng theo tải trọng xe / số ngày công chuẩn của khách (mặc định ${LONG_HAUL_STANDARD_DAYS}), cộng ở 2 trường hợp: (1) mỗi chuyến tăng cường Ngoại tỉnh vượt ngưỡng km → cộng vào Phụ cấp; (2) khách bật ô "theo ngày chạy trọn" (mặc định NTF): mỗi ngày mọi dòng của lái xe (trừ Nghỉ, kể cả Trực/Trả hàng/Trả điểm) đều ghi khách đó → cộng vào Lương cố định, ngày đó không cộng thêm (1).`)}
         ${rule('Lương trực (khách Theo tuyến cố định)', `Mức tháng theo tải trọng xe / số ngày công chuẩn của khách (mặc định ${LONG_HAUL_STANDARD_DAYS}) cho mỗi ngày lái xe có dòng Loại Trực ghi khách đó. Cộng vào Lương cố định, không phụ thuộc khách có lương cứng hay không.`)}
         ${rule('Phụ cấp rớt điểm', 'Mọi khách hàng. Điểm giao đầu tiên không tính, từ điểm thứ 2: xe đến 1,9 tấn 20.000đ/điểm; đến 5 tấn 30.000đ/điểm; trên 5 tấn 50.000đ/điểm. Ghi bằng ô "Số điểm giao" trên chuyến chính HOẶC mỗi điểm thêm 1 dòng Trả điểm — gộp theo ngày + khách hàng, ghi cả 2 cách thì lấy số lớn hơn, không cộng trùng.')}
-        ${rule('Phụ cấp khác', 'Đơn giá riêng theo từng khách hàng ở Cấu hình › Phụ cấp, tính theo khách hàng lái xe thực chạy trong kỳ (khách để trống = không áp dụng). Cố định theo kỳ: 1 lần cho mỗi khách có chạy. Theo chuyến: số dòng chuyến (trừ Nghỉ). Theo ngày công: số ngày có chuyến. Vượt số ngày tối thiểu: hơn N ngày thì nhận trọn. Theo tỷ lệ ngày công: mức × số ngày / ngày chuẩn, tối đa 100%. Theo tải trọng xe: theo xe đang gán cho lái xe. Theo lần phát sinh: nhập ở Chấm công phụ cấp.')}
+        ${rule('Phụ cấp khác', 'Đơn giá riêng theo từng khách hàng ở Cấu hình › Phụ cấp, tính theo khách hàng lái xe thực chạy trong kỳ (khách để trống = không áp dụng). Cố định theo kỳ: 1 lần cho mỗi khách có chạy. Theo chuyến: số dòng chuyến (trừ Nghỉ). Theo ngày công: số ngày có chuyến (có nhập "Mức tối đa / tháng" thì tổng của 1 lái xe không vượt mức đó, cộng lần lượt theo ngày tới khi đủ). Vượt số ngày tối thiểu: hơn N ngày thì nhận trọn. Theo tỷ lệ ngày công: mức × số ngày / ngày chuẩn, tối đa 100%. Theo tải trọng xe: theo xe đang gán cho lái xe. Theo lần phát sinh: nhập ở Chấm công phụ cấp.')}
         ${rule('Mốc tải trọng', '"X tấn" nghĩa là xe <b>đến</b> X tấn. Bậc thang km và phụ cấp theo tải trọng: dùng mốc nhỏ nhất ≥ tải trọng xe (VD mốc 1,9/5/8, xe 3,5T dùng mốc 5T); xe nặng hơn mốc cao nhất hoặc chưa nhập tải trọng → báo thiếu giá. Rớt điểm, Lương trực, Phụ cấp đường dài: xe nặng hơn mốc cao nhất dùng mốc cao nhất.')}
         ${rule('Nhiên liệu (xe Khoán dầu)', 'Thưởng/phạt = (Tổng km × Định mức / 100 − Dầu thực tế) × Đơn giá dầu của kỳ. Dầu thực tế = Tồn đầu + Đổ trong kỳ − Tồn cuối. Âm là chạy vượt định mức, trừ vào lương của lái xe đang gán xe đó. Xe Không khoán không thưởng/phạt.')}
         ${rule('Chốt kỳ', 'Bảng lương kỳ đã chốt được giữ nguyên như lúc chốt, sửa cấu hình (giá tuyến, xe, phụ cấp) sau đó không làm đổi. Chuyến, khấu trừ, nhiên liệu, chấm công của kỳ đó bị khoá đến khi Mở chốt (tài khoản admin).')}
@@ -9365,7 +9443,7 @@ function renderGuide(){
       <ul>
         <li><b>Chuyến thường</b>: nhập Số km (bắt buộc), chọn Khu vực nếu NTF có cấu hình cả 2 khối — hệ thống tra bậc thang km × tải trọng xe.</li>
         <li><b>Tăng cường</b>: luôn chọn Khu vực. Nội thành trả cố định; Ngoại tỉnh trong ngưỡng (mặc định 200km) trả cố định, vượt ngưỡng tra bậc thang km của khối Ngoại tỉnh và cộng Phụ cấp đường dài.</li>
-        <li><b>Tăng cường trùng điểm</b> (khi khách có nhập mức này, áp dụng từ 01/11/2026): cùng lái xe, cùng ngày, Điểm đến của chuyến tăng cường Ngoại tỉnh trong ngưỡng km trùng Điểm đi/đến chuyến của dự án khác thì chuông báo "chờ duyệt". Bấm <b>Xử lý</b>: <b>V</b> = tính mức trùng điểm, <b>X</b> = giữ mức thường; chưa duyệt vẫn tính mức thường. Đổi ngày, lái xe, Điểm đến hoặc xoá chuyến đối chiếu thì phải duyệt lại. Muốn đổi ý: bấm chuông › Xem trùng điểm đã duyệt.</li>
+        <li><b>Tăng cường trùng điểm</b> (khi khách có nhập mức này, xét mọi kỳ chưa chốt — đang xem kỳ nào thì hiện chuyến kỳ đó): cùng lái xe, cùng ngày, Điểm đến của chuyến tăng cường Ngoại tỉnh trong ngưỡng km trùng Điểm đi/đến chuyến của dự án khác thì chuông báo "chờ duyệt". Bấm <b>Xử lý</b>: <b>V</b> = tính mức trùng điểm, <b>X</b> = giữ mức thường; chưa duyệt vẫn tính mức thường. Đổi ngày, lái xe, Điểm đến hoặc xoá chuyến đối chiếu thì phải duyệt lại. Muốn đổi ý: bấm chuông › <b>Chỉnh sửa</b> (còn dùng được đến khi chốt kỳ).</li>
         <li>Chạy đúng tuyến giá cố định (VD "Trung chuyển kho Nutifood" ở Lương theo tuyến): chọn Tuyến đường đó, lấy giá tuyến, không cần Số km.</li>
         <li><b>Ngày chạy trọn NTF</b>: mọi dòng trong ngày (trừ Nghỉ) đều ghi NTF thì cộng Phụ cấp đường dài theo tải trọng / số ngày công chuẩn của NTF vào Lương cố định. Ngày có xen khách khác thì không tính khoản này; từng chuyến vẫn tính theo giá của khách hàng đó.</li>
         <li><b>Phụ cấp ăn Nutifood</b> (nếu đã cấu hình): tính theo từng chuyến loại Chuyến (km × tải trọng), không tính Tăng cường/Trả hàng/Trực/Trả điểm/Nghỉ và chuyến chạy tuyến giá cố định.</li>
@@ -10189,9 +10267,12 @@ if(SUPABASE_ENABLED && !Auth.isLoggedIn()){
     if(!tbody) return;
     // Nhóm dòng: 1 dòng chính + các dòng chi tiết mở rộng đi kèm ngay sau
     const groups = [];
+    // Dòng hở giữa 2 ngày (.day-gap, Lịch lái xe) đi kèm dòng ngay SAU nó, không tính là 1 dòng
+    let lead = [];
     [...tbody.children].forEach(tr=>{
+      if(tr.classList.contains('day-gap')){ lead.push(tr); return; }
       if(tr.classList.contains('expand-row') && groups.length) groups[groups.length-1].push(tr);
-      else groups.push([tr]);
+      else { groups.push([...lead, tr]); lead = []; }
     });
     const isEmpty = groups.length===1 && groups[0][0].querySelector('td.empty');
     const total = isEmpty ? 0 : groups.length;
@@ -10210,7 +10291,9 @@ if(SUPABASE_ENABLED && !Auth.isLoggedIn()){
 
     groups.forEach((g, i)=>{
       const show = !size || (i >= (page-1)*size && i < page*size);
-      g.forEach(tr=>tr.classList.toggle('pg-hide', !show));
+      // Dòng đầu trang nằm ngay dưới tiêu đề nên ẩn dòng hở của nó
+      const pageTop = !!size && i === (page-1)*size;
+      g.forEach(tr=>tr.classList.toggle('pg-hide', !show || (pageTop && tr.classList.contains('day-gap'))));
     });
 
     const from = total ? (size ? (page-1)*size+1 : 1) : 0;
@@ -10288,9 +10371,10 @@ if(SUPABASE_ENABLED && !Auth.isLoggedIn()){
         <div class="tb-bell-menu-text">${lock
           ? `Chốt lúc ${esc(fmtDateTime(lock.lockedAt))}. Dữ liệu kỳ này đang được khoá.`
           : warnCount ? `Còn ${warnCount} việc cần xử lý trước khi chốt lương.` : 'Dữ liệu đã đủ — có thể chốt lương kỳ này.'}</div>
-        ${overlapPending ? `<div class="tb-bell-task"><span><b>${overlapPending}</b> chuyến tăng cường trùng điểm chờ duyệt</span>
+        ${overlapPending ? `<div class="tb-bell-task"><span><b>${overlapPending}</b> chuyến tăng cường trùng điểm chờ duyệt${overlapDone?` · đã duyệt ${overlapDone}`:''}</span>
           <button type="button" class="btn sm primary" data-bell-overlap>Xử lý</button></div>`
-          : overlapDone ? `<button type="button" class="linkbtn tb-bell-link" data-bell-overlap>Xem trùng điểm đã duyệt (${overlapDone})</button>` : ''}
+          : overlapDone ? `<div class="tb-bell-task done"><span><b>${overlapDone}</b> chuyến trùng điểm đã duyệt — còn sửa được đến khi chốt kỳ</span>
+          <button type="button" class="btn sm" data-bell-overlap>Chỉnh sửa</button></div>` : ''}
         <button type="button" class="btn sm${overlapPending?'':' primary'}" id="tb-bell-view">${lock ? 'Xem kỳ lương' : warnCount ? 'Xem việc cần xử lý' : 'Chốt lương'}</button>`;
       const overlapBtn = bellMenu.querySelector('[data-bell-overlap]');
       if(overlapBtn) overlapBtn.onclick = ()=>{ closeBellMenu(); openOverlapReview(appPeriod); };

@@ -637,7 +637,7 @@ body.ui2{background:var(--page);color:var(--ink);font-family:"Inter",system-ui,-
 #appbar{position:sticky;top:0;z-index:50;height:var(--appbar-h);flex:none;
   display:flex;align-items:stretch;gap:0;background:var(--surface);border-bottom:1px solid var(--border);
   padding:0 20px;box-shadow:var(--shadow);}
-.ab-brand{display:flex;align-items:center;gap:10px;flex:none;width:170px;text-decoration:none;color:inherit;cursor:default;}
+.ab-brand{display:flex;align-items:center;gap:10px;flex:none;width:auto;margin-right:14px;text-decoration:none;color:inherit;cursor:default;}
 .ab-logo{height:26px;width:auto;flex:none;}
 .ab-brand-text b{font-size:15px;font-weight:700;color:var(--ink-strong);white-space:nowrap;}
 .topnav{display:flex;align-items:stretch;gap:0;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;}
@@ -702,7 +702,7 @@ body.ui2{background:var(--page);color:var(--ink);font-family:"Inter",system-ui,-
 .tb-bell-menu-text{font-size:12.5px;color:var(--ink-muted);margin-top:4px;line-height:1.4;}
 .tb-bell-menu .btn{margin-top:10px;width:100%;}
 .tb-bell-task{margin-top:10px;padding:10px;border:1px solid var(--accent-ring);border-radius:8px;background:var(--accent-soft);font-size:12.5px;line-height:1.4;color:var(--ink-strong);}
-.tb-bell-menu .tb-bell-link{display:block;margin-top:10px;font-size:12.5px;}
+.tb-bell-task.done{border-color:var(--border);background:var(--surface);}
 /* Cửa sổ duyệt chuyến trùng điểm */
 .modal .ov-intro{margin:0 0 10px;max-width:900px;}
 .ov-tabs{display:flex;gap:8px;margin:10px 0;}
@@ -860,6 +860,22 @@ body.ui2{background:var(--page);color:var(--ink);font-family:"Inter",system-ui,-
 /* Highlight dòng ở Lịch lái xe (bấm chuột trái) — màu riêng, không lẫn với
    hover/row-warn/row-muted, giữ nguyên khi chuột rời dòng (xem bindTrips()). */
 .ui2 .row-highlight, .ui2 .row-highlight:hover{background:var(--warn-soft) !important;}
+/* Lịch lái xe: giữa 2 ngày khác nhau chèn 1 dòng hở màu trắng như nền (tr.day-gap),
+   kẻ viền bảng ở mép trên (dòng cuối ngày trước, .day-end) và mép dưới khoảng hở. */
+.ui2 tbody tr.day-end td,.ui2 tbody tr.day-gap td{border-bottom:1px solid var(--border);
+  border-bottom-color:color-mix(in srgb, var(--ink-muted) 30%, var(--surface));}
+.ui2 tbody tr.day-gap td{height:10px;padding:0;border-right:none;background:var(--page, var(--surface));}
+.ui2 tbody tr.day-gap:hover{background:transparent;}
+/* Khoảng hở không có viền trái/phải: bỏ viền khung của bảng Lịch lái xe, kẻ viền 2 bên
+   trên từng ô (trừ dòng hở), đầu trang bộ lọc/chân phân trang tự kẻ viền riêng. */
+.ui2 .list-card:has(tr.trip-row){border:none;border-radius:0;
+  --day-line:color-mix(in srgb, var(--ink-muted) 30%, var(--surface));}
+.ui2 .list-card:has(tr.trip-row) thead th{border-top:1px solid var(--day-line);}
+.ui2 .list-card:has(tr.trip-row) tr > :first-child{border-left:1px solid var(--day-line);}
+.ui2 .list-card:has(tr.trip-row) tr > :last-child{border-right:1px solid var(--day-line);}
+.ui2 .list-card:has(tr.trip-row) tr.day-gap > td{border-left:none;border-right:none;}
+.ui2 .list-card:has(tr.trip-row) .list-card-head,
+.ui2 .list-card:has(tr.trip-row) .list-card-foot{border:1px solid var(--day-line);}
 .ui2 .empty{padding:40px 16px;color:var(--ink-muted);}
 .ui2 tbody td > b{white-space:nowrap;color:var(--ink-strong);font-weight:600;}
 .ui2 td:has(> .btn.sm){white-space:nowrap;}
