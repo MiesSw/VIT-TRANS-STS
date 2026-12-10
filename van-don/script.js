@@ -3,8 +3,17 @@
 /* ============================================================
    CONFIG
    ============================================================ */
-const SUPABASE_URL = 'https://xebjspjnitwicgefcxnk.supabase.co';
-let SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhlYmpzcGpuaXR3aWNnZWZjeG5rIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODc4ODA1MzIsImV4cCI6MjEwMzQ1NjUzMn0.uBEroZifzLIkXhPyZN6zm4WrQFweY7OM9JvqG_PxTFo';
+// Địa chỉ + khoá kho dữ liệu: đọc từ shared/config.js (nơi DUY NHẤT, dùng chung với app Lương).
+if (!window.VT_CONFIG) {
+  // Trình duyệt còn giữ index.html cũ (chưa nạp shared/config.js) → tự lấy file (đồng bộ, chỉ chạy ở trường hợp hiếm này).
+  try { const x = new XMLHttpRequest(); x.open('GET', '../shared/config.js?t=' + Date.now(), false); x.send(); if (x.status === 200) (0, eval)(x.responseText); } catch (e) {}
+}
+if (!window.VT_CONFIG) {
+  document.body.innerHTML = '<p style="font:16px sans-serif;padding:40px;color:#b45309">Không tải được cấu hình (shared/config.js). Bấm Ctrl+F5 để tải lại trang.</p>';
+  throw new Error('Thiếu shared/config.js');
+}
+const SUPABASE_URL = window.VT_CONFIG.supabaseUrl;
+let SUPABASE_KEY = window.VT_CONFIG.supabaseKey;
 const CONTRACTOR_FILES_BUCKET = 'contractor-files';
 // Khi KHÔNG kết nối Supabase (chỉ chạy Local Storage), file PDF phải nhúng
 // base64 trực tiếp vào localStorage — trình duyệt giới hạn cứng ~5-10MB cho
@@ -4828,7 +4837,29 @@ function bindAdminEvents() {
 /* ============================================================
    INIT
    ============================================================ */
+// Thanh menu do menu-vd.js dựng từ shared/menu.js. Nếu 1 trong 2 file không nạp được (VD trình
+// duyệt còn giữ bản cũ) thì bindEvents() bên dưới sẽ lỗi vì thiếu nút theo id và cả trang chết —
+// nên tự tạo các nút ẩn đúng id + hiện dòng báo tải lại, để phần còn lại của trang vẫn chạy.
+function ensureNavFallback() {
+  const nav = document.getElementById('navroot');
+  if (!nav) return;
+  if (!nav.querySelector('.topnav-tab')) {
+    console.error('[menu] Thanh menu chưa được dựng — dùng menu dự phòng.');
+    nav.insertAdjacentHTML('afterbegin',
+      '<a class="topnav-tab" data-tab="home" href="../index.html">Tổng quan</a>' +
+      '<span style="padding:0 12px;color:#b45309;font-size:13px">Menu chưa tải được — bấm Ctrl+F5 để tải lại trang.</span>');
+  }
+  ['navBtnOrders', 'navBtnCustomers', 'navBtnContractors', 'navBtnAdmin'].forEach(id => {
+    if (!document.getElementById(id)) nav.insertAdjacentHTML('beforeend', '<button id="' + id + '" hidden></button>');
+  });
+  ['onboarding', 'reconciliation', 'documents', 'leads'].forEach(t => {
+    if (!document.getElementById('tabbtn-' + t))
+      nav.insertAdjacentHTML('beforeend', '<button class="nav-item nav-subitem" id="tabbtn-' + t + '" data-target="panel-' + t + '" hidden></button>');
+  });
+}
+
 async function initApp() {
+  ensureNavFallback();
   bindEvents();
   initLocationDropdowns();
   initOrderContractorCombobox();

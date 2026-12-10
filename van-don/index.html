@@ -66,91 +66,7 @@
          để 6 tab đứng đúng 1 chỗ ở cả 2 app; tab của trang đang mở có class
          "current" (gạch chân) — gán ở syncTopNavCurrent() trong script.js. -->
     <nav id="navroot" aria-label="Điều hướng chính">
-      <a class="topnav-tab" data-tab="home" href="../index.html">Tổng quan</a>
-      <div class="topnav-dd">
-        <button type="button" class="topnav-tab" data-tab="keplan" data-dd="keplan">Kế hoạch</button>
-        <div class="topnav-dd-menu" id="dd-keplan" hidden>
-          <a class="nav-item" href="../index.html?section=trips">
-            <span class="nav-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"></path><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.62l-3.48-4.35A1 1 0 0 0 17.52 8H14"></path><circle cx="17" cy="18" r="2"></circle><circle cx="7" cy="18" r="2"></circle></svg></span>
-            <span class="nav-item-label">Lịch lái xe</span>
-          </a>
-          <button class="nav-item active" id="navBtnOrders" title="Đơn Hàng" data-perm="orders.view">
-            <span class="nav-item-icon">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 2h6a1 1 0 0 1 1 1v2H8V3a1 1 0 0 1 1-1z"></path><rect x="4" y="4" width="16" height="18" rx="2"></rect><line x1="8" y1="11" x2="16" y2="11"></line><line x1="8" y1="15" x2="16" y2="15"></line></svg>
-            </span>
-            <span class="nav-item-label">Đơn Hàng</span>
-          </button>
-        </div>
-      </div>
-      <div class="topnav-dd">
-        <button type="button" class="topnav-tab" data-tab="vanhanh" data-dd="vanhanh">Vận hành</button>
-        <div class="topnav-dd-menu" id="dd-vanhanh" hidden>
-          <a class="nav-item" href="../index.html?section=kyluong"><span class="nav-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"></rect><path d="M16 2v4"></path><path d="M8 2v4"></path><path d="M3 10h18"></path></svg></span><span class="nav-item-label">Kỳ lương</span></a>
-          <a class="nav-item" href="../index.html?section=payroll"><span class="nav-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"></rect><circle cx="12" cy="12" r="2.5"></circle></svg></span><span class="nav-item-label">Bảng lương</span></a>
-          <a class="nav-item" href="../index.html?section=allowanceUsage"><span class="nav-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="2" width="8" height="4" rx="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="m9 14 2 2 4-4"></path></svg></span><span class="nav-item-label">Chấm công phụ cấp</span></a>
-          <a class="nav-item" href="../index.html?section=fuel"><span class="nav-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 22h12"></path><path d="M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18"></path><path d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 4 0V9.83a2 2 0 0 0-.59-1.42L18 5"></path></svg></span><span class="nav-item-label">Nhiên liệu xe</span></a>
-          <a class="nav-item" href="../index.html?section=deductions"><span class="nav-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M8 12h8"></path></svg></span><span class="nav-item-label">Khấu trừ lái xe</span></a>
-        </div>
-      </div>
-      <div class="topnav-dd">
-        <button type="button" class="topnav-tab" data-tab="doixe" data-dd="doixe">Đội xe</button>
-        <div class="topnav-dd-menu" id="dd-doixe" hidden>
-          <a class="nav-item" href="../index.html?section=cfg-drivers"><span class="nav-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"></rect><circle cx="8" cy="11" r="2"></circle><path d="M5 16c.6-1.2 1.7-2 3-2s2.4.8 3 2"></path></svg></span><span class="nav-item-label">Lái xe</span></a>
-          <a class="nav-item" href="../index.html?section=cfg-vehicles"><span class="nav-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6v6"></path><path d="M15 6v6"></path><path d="M2 12h19.6"></path><circle cx="7" cy="18" r="2"></circle><circle cx="16" cy="18" r="2"></circle></svg></span><span class="nav-item-label">Xe</span></a>
-          <a class="nav-item" href="../index.html?section=cfg-customers"><span class="nav-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2"></rect><path d="M9 22v-4h6v4"></path></svg></span><span class="nav-item-label">Lương theo dự án</span></a>
-          <a class="nav-item" href="../index.html?section=cfg-routes"><span class="nav-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="19" r="3"></circle><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"></path><circle cx="18" cy="5" r="3"></circle></svg></span><span class="nav-item-label">Lương theo tuyến</span></a>
-          <a class="nav-item" href="../index.html?section=cfg-allowance"><span class="nav-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6"></circle><path d="M18.09 10.37A6 6 0 1 1 10.34 18"></path></svg></span><span class="nav-item-label">Phụ cấp</span></a>
-          <a class="nav-item" href="../index.html?section=cfg-bangcong"><span class="nav-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M3 9h18"></path><path d="M9 3v18"></path></svg></span><span class="nav-item-label">Mẫu bảng công</span></a>
-        </div>
-      </div>
-      <div class="topnav-dd">
-        <button type="button" class="topnav-tab" data-tab="danhmuc" data-dd="danhmuc">Danh mục</button>
-        <div class="topnav-dd-menu" id="dd-danhmuc" hidden>
-          <button class="nav-item" id="navBtnCustomers" title="Khách Hàng" data-perm="customers.view">
-            <span class="nav-item-icon">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-            </span>
-            <span class="nav-item-label">Khách Hàng</span>
-          </button>
-          <button class="nav-item nav-subitem active" id="tabbtn-onboarding" data-target="panel-onboarding" role="tab" aria-selected="true" title="Quản Lý Hợp Đồng" data-perm="contractors.view">
-            <span class="nav-item-icon">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="16" y2="17"></line><line x1="8" y1="9" x2="10" y2="9"></line></svg>
-            </span>
-            <span class="nav-item-label">Nhà cung cấp</span>
-          </button>
-          <button class="nav-item nav-subitem" id="tabbtn-reconciliation" data-target="panel-reconciliation" role="tab" aria-selected="false" title="Quản Lý Bảng Kê" data-perm="reconciliations.view">
-            <span class="nav-item-icon">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
-            </span>
-            <span class="nav-item-label">Quản lý bảng kê</span>
-          </button>
-          <button class="nav-item nav-subitem" id="tabbtn-documents" data-target="panel-documents" role="tab" aria-selected="false" title="Quản Lý Tài Liệu (hồ sơ gửi đi)" data-perm="reconciliations.view">
-            <span class="nav-item-icon">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
-            </span>
-            <span class="nav-item-label">Quản lý tài liệu</span>
-          </button>
-          <button class="nav-item nav-subitem" id="tabbtn-leads" data-target="panel-leads" role="tab" aria-selected="false" title="Tìm Kiếm Nhà Thầu (nhà thầu tiềm năng)" data-perm="contractors.view">
-            <span class="nav-item-icon">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line><line x1="11" y1="8" x2="11" y2="14"></line><line x1="8" y1="11" x2="14" y2="11"></line></svg>
-            </span>
-            <span class="nav-item-label">Tìm kiếm nhà thầu</span>
-          </button>
-        </div>
-      </div>
-      <div class="topnav-dd">
-        <button type="button" class="topnav-tab" data-tab="quantri" data-dd="quantri">Quản trị</button>
-        <div class="topnav-dd-menu" id="dd-quantri" hidden>
-          <button class="nav-item" id="navBtnAdmin" title="Quản Trị" data-perm="admin">
-            <span class="nav-item-icon">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
-            </span>
-            <span class="nav-item-label">Tài khoản &amp; phân quyền</span>
-          </button>
-          <a class="nav-item" href="../index.html?section=audit" data-perm="admin"><span class="nav-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l4 2"></path></svg></span><span class="nav-item-label">Lịch sử thay đổi</span></a>
-          <a class="nav-item" href="../index.html?section=guide"><span class="nav-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><path d="M12 17h.01"></path></svg></span><span class="nav-item-label">Hướng dẫn sử dụng</span></a>
-        </div>
-      </div>
+      <!-- Các mục menu được dựng bằng menu-vd.js từ shared/menu.js (danh sách duy nhất cho cả 2 app) — chèn vào đây lúc mở trang. -->
       <!-- navBtnContractors: không còn hiện ra riêng (4 mục của nó đã thành link
            thẳng ở "Danh mục") — giữ ẩn, chỉ để showView()/SCOPE_NAV còn tham
            chiếu được qua đúng id này như cũ, khỏi phải sửa logic bên trong. -->
@@ -1381,6 +1297,9 @@
 
 <!-- Thư viện ngoài (supabase-js, exceljs, xlsx) do script.js tự nạp — có CDN dự phòng + timeout,
      nên 1 CDN bị chặn/reset không làm treo trang. Xem EXTERNAL_LIBS trong script.js. -->
+<script src="../shared/config.js"></script> <!-- địa chỉ + khoá kho dữ liệu, dùng chung 2 app; phải đứng trước script.js -->
+<script src="../shared/menu.js"></script>  <!-- danh sách menu dùng chung — phải đứng trước menu-vd.js và script.js -->
+<script src="menu-vd.js"></script>        <!-- dựng thanh menu từ danh sách trên — phải đứng trước script.js -->
 <script src="script.js"></script>
 </body>
 </html>

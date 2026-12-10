@@ -46,13 +46,28 @@ const TRIP_TYPES = [
   {v:'return',  l:'Trả hàng'},
   {v:'standby', l:'Trực'},
   {v:'point',   l:'Trả điểm'},
+  {v:'overnight', l:'Lưu đêm'},
   {v:'off',     l:'Nghỉ'},
 ];
 const ZERO_REVENUE_TRIP_TYPES = ['return', 'standby', 'point', 'off'];
+// "Lưu đêm" (09/12/2026): dòng nào có loại này = ĐÚNG 150.000đ, không phụ thuộc
+// khách hàng/tuyến/km (xem tripUnitPrice) nên không cần chọn Tuyến/nhập km
+// như chuyến thường — xem isNoLookupTrip. Cộng vào "Lương chuyến"; không tính
+// phụ cấp rớt điểm (Số điểm giao luôn 0). Dòng này ĐỘC LẬP với mọi dòng/trạng
+// thái khác: chỉ cộng 150.000đ, không tạo ngày công/tiền ăn/lương cứng (xem
+// isNoWorkTrip) và không gây cảnh báo "vừa Nghỉ vừa có chuyến".
+const OVERNIGHT_AMOUNT = 150000;
+function isOvernightTrip(t){ return tripTypeOf(t) === 'overnight'; }
+// Loại chuyến KHÔNG cần tra bảng giá Tuyến/km: 0đ (Trả hàng/Trực/Trả điểm/Nghỉ) hoặc số tiền cố định (Lưu đêm)
+const NO_LOOKUP_TRIP_TYPES = [...ZERO_REVENUE_TRIP_TYPES, 'overnight'];
+function isNoLookupTrip(t){ return NO_LOOKUP_TRIP_TYPES.includes(tripTypeOf(t)); }
 // Dữ liệu cũ chỉ có isSurge (boolean); chưa có tripType thì suy ra từ đó.
 function tripTypeOf(t){ return t.tripType || (t.isSurge ? 'surge' : 'normal'); }
 function isSurgeTrip(t){ return tripTypeOf(t) === 'surge'; }
 function isOffTrip(t){ return tripTypeOf(t) === 'off'; }
+// Dòng KHÔNG tạo ngày công/khách chạy/tiền ăn/lương cứng: "Nghỉ" và "Lưu đêm" (Lưu đêm chỉ cộng đúng
+// 150.000đ của chính dòng đó, độc lập với các dòng/trạng thái khác — yêu cầu 09/12/2026).
+function isNoWorkTrip(t){ const ty = tripTypeOf(t); return ty === 'off' || ty === 'overnight'; }
 // "Trả hàng"/"Trực"/"Trả điểm" — chuyến luôn 0đ, chỉ cộng ngày công cho Lương
 // cố định. Riêng "Trả điểm" dùng để ghi 1 điểm giao thêm của đúng chuyến
 // "Chuyến" cùng ngày/xe/khách hàng đứng trước nó (khi 1 lần chạy có nhiều
@@ -73,7 +88,7 @@ function tripTypeBadge(t){
   // "Chuyến" (loại phổ biến nhất) để xám trầm cho các loại đặc biệt nổi lên;
   // "Trả điểm" là phần phụ của "Chuyến" nên cùng họ xám (viền). Không dùng
   // xanh lá/cam/đỏ — đó là màu trạng thái (ổn/thiếu dữ liệu/lỗi).
-  const cls = type==='surge' ? 'pink' : type==='return' ? 'teal' : type==='standby' ? 'violet' : type==='point' ? 'outline' : type==='off' ? 'solid' : 'neutral';
+  const cls = type==='surge' ? 'pink' : type==='return' ? 'teal' : type==='standby' ? 'violet' : type==='point' ? 'outline' : type==='overnight' ? 'teal' : type==='off' ? 'solid' : 'neutral';
   return `<span class="badge ${cls}">${esc(tripTypeLabel(type))}</span>`;
 }
 const DEDUCTION_TYPES= ['Tạm ứng','Phạt vi phạm','Bồi thường','Khác'];
@@ -94,6 +109,7 @@ const ALLOWANCE_UNITS= [
 function unitLabel(v){
   if(v==='perPoint') return 'Theo điểm rớt (tự động)';
   if(v==='perLongHaul') return 'Theo chuyến đường dài (tự động)';
+  if(v==='perHoliday') return 'Theo ngày lễ đã duyệt';
   return (ALLOWANCE_UNITS.find(u=>u.v===v)||{}).l || v;
 }
 // Các mốc tải trọng dùng chung cho mọi loại phụ cấp tính theo tải trọng xe.
@@ -147,7 +163,7 @@ function allowanceAppliesToDriver(type, project, driverCode){
 // perOccurrenceByProject) để lái xe KHÔNG nằm trong danh sách áp dụng không
 // được tính khoản này dù có chạy dự án đó.
 function allowanceTripsFor(type, project, trips){
-  const base = trips.filter(t=>!isOffTrip(t) && t.project===project);
+  const base = trips.filter(t=>!isNoWorkTrip(t) && t.project===project);
   const drivers = allowanceDriversFor(type, project);
   return drivers ? base.filter(t=>drivers.includes(t.driverCode)) : base;
 }
@@ -166,7 +182,7 @@ function perDayAllocation(at, trips){
   const cap = allowanceCapOf(at);
   let left = cap===null ? Infinity : cap;
   const entries = [];
-  distinct(trips.filter(t=>!isOffTrip(t)).map(t=>t.project)).forEach(project=>{
+  distinct(trips.filter(t=>!isNoWorkTrip(t)).map(t=>t.project)).forEach(project=>{
     const rate = allowanceRateFor(at, project);
     if(rate===null) return;
     distinct(allowanceTripsFor(at, project, trips).map(t=>t.date)).forEach(date=>entries.push({ project, date, rate }));
@@ -308,7 +324,7 @@ const filters = {
   drivers: { q:'', status:'', col:{} },
   vehicles: { q:'' },
   customers: { q:'' },
-  allowance: { q:'' },
+  allowance: { q:'', view:'customer' }, // view: 'customer' (phụ cấp trong từng khách) | 'type' (khách trong từng phụ cấp)
 };
 // Trước đây mỗi trang Chuyến đi/Khấu trừ có 1 dropdown riêng "Chỉ kỳ đang
 // xem"/"Tất cả các kỳ" (filters.trips.scope/filters.deduct.scope) — giờ gộp
@@ -611,7 +627,7 @@ function calcLuongCoDinh(driverCode, trips){
   // Lương cứng: mỗi ngày (trừ Nghỉ, trừ ngày đã tính lương theo ngày ở trên) có chạy
   // khách cách tính "Lương cứng" → mức tháng theo loại xe chạy ngày đó / số ngày công
   // chuẩn của khách, tối đa đúng số ngày công chuẩn đó mỗi khách.
-  const workTrips = trips.filter(t=>!isOffTrip(t) && !ntfDates.has(t.date));
+  const workTrips = trips.filter(t=>!isNoWorkTrip(t) && !ntfDates.has(t.date));
   const isFixedCust = c=>!!c && c.calcMethod==='fixed';
   const byDate = {};
   workTrips.forEach(t=>{ (byDate[t.date] = byDate[t.date] || []).push(t); });
@@ -658,7 +674,7 @@ function calcLuongCoDinh(driverCode, trips){
 
   let standbyAmount = 0, standbyQty = 0;
   const standbyLines = [];
-  distinct(trips.filter(t=>!isOffTrip(t)).map(t=>t.project)).forEach(project=>{
+  distinct(trips.filter(t=>!isNoWorkTrip(t)).map(t=>t.project)).forEach(project=>{
     const cust = customerByCode(project);
     if(!customerPaysStandby(cust)) return;
     const days = standbyDayTrips(trips, project);
@@ -753,6 +769,7 @@ function tripBasePrice(trip){
 // tính là 1 ngày công riêng cho Lương cố định (xem tripDaysCount — đếm theo
 // ngày, không phụ thuộc đơn giá chuyến).
 function tripUnitPrice(trip){
+  if(isOvernightTrip(trip)) return OVERNIGHT_AMOUNT;
   if(isZeroRevenueTrip(trip)) return 0;
   return tripBasePrice(trip);
 }
@@ -1013,7 +1030,7 @@ function pointDropRateFor(capacity){
 // tính gộp theo nhóm ngày/khách hàng — xem calcPointDropGroups bên dưới (để
 // không cộng trùng giữa dòng "Chuyến" chính và các dòng "Trả điểm" đi kèm).
 function tripDroppedPoints(trip){
-  if(isOffTrip(trip)) return 0;
+  if(isOffTrip(trip) || isOvernightTrip(trip)) return 0;
   if(tripTypeOf(trip)==='point') return 1;
   return Math.max(0, safeNum(trip.pointCount) - 1);
 }
@@ -1033,14 +1050,14 @@ function tripPointDropAmount(trip){
 function calcPointDropGroups(trips){
   const byGroup = {};
   trips.forEach(t=>{
-    if(isOffTrip(t)) return;
+    if(isNoWorkTrip(t)) return;
     const key = t.date + '|' + t.project;
     (byGroup[key] = byGroup[key] || []).push(t);
   });
   const groups = [];
   Object.values(byGroup).forEach(group=>{
     const pointRows = group.filter(t=>tripTypeOf(t)==='point');
-    const mainRows = group.filter(t=>tripTypeOf(t)!=='point');
+    const mainRows = group.filter(t=>tripTypeOf(t)!=='point' && tripTypeOf(t)!=='overnight');
     const mainDropped = mainRows.reduce((s,t)=>s + Math.max(0, safeNum(t.pointCount)-1), 0);
     const dropped = Math.max(mainDropped, pointRows.length);
     if(dropped<=0) return;
@@ -1154,7 +1171,7 @@ function oncePerDayCustomer(reps){
 }
 function customDailyDayTrips(trips){
   const out = [];
-  groupTripsByDatePlate(trips.filter(t=>!isOffTrip(t) && tripTypeOf(t)!=='point')).forEach(list=>{
+  groupTripsByDatePlate(trips.filter(t=>!isNoWorkTrip(t) && tripTypeOf(t)!=='point')).forEach(list=>{
     const p = list[0].project;
     if(!list.every(t=>t.project===p)) return;          // xe đó phải chạy trọn khách này
     const types = customerDailyTypes(customerByCode(p));
@@ -1235,7 +1252,7 @@ function isLongHaulSurgeTrip(trip){
 // chuyến đại diện mỗi ngày (để tra xe/tải trọng).
 function fullDayLongHaulDayTrips(trips){
   // Xét theo TỪNG XE trong ngày (xem groupTripsByDatePlate) — mỗi khách tối đa 1 lần/ngày.
-  const groups = groupTripsByDatePlate(trips.filter(t=>!isOffTrip(t)));
+  const groups = groupTripsByDatePlate(trips.filter(t=>!isNoWorkTrip(t)));
   const result = [];
   groups.forEach(dayTrips=>{
     // Ngày KHÔNG có chuyến Loại "Chuyến"/"Trả hàng"/"Trực" nào (VD chỉ có
@@ -1277,7 +1294,7 @@ function calcLuongChuyen(trips, surge){
 // được tính lương (không tính chuyến Huỷ, không tính ngày "Nghỉ" — xe không
 // hoạt động thì không phải ngày công) — lấy thẳng từ "Chuyến đi", không cần
 // chấm công tay.
-function tripDaysCount(trips){ return distinct(trips.filter(t=>!isOffTrip(t)).map(t=>t.date)).length; }
+function tripDaysCount(trips){ return distinct(trips.filter(t=>!isNoWorkTrip(t)).map(t=>t.date)).length; }
 
 // Dự án "chính" của lái xe trong kỳ — CHỈ dùng làm phương án dự phòng cho 2
 // loại phụ cấp nhập TAY (perOccurrence/perOccurrenceByProject, xem "Chấm
@@ -1290,7 +1307,7 @@ function tripDaysCount(trips){ return distinct(trips.filter(t=>!isOffTrip(t)).ma
 // án cố định cho cả lái xe/xe nữa).
 function driverMainProject(trips){
   const days = {};
-  trips.filter(t=>!isOffTrip(t)).forEach(t=>{ (days[t.project] = days[t.project] || new Set()).add(t.date); });
+  trips.filter(t=>!isNoWorkTrip(t)).forEach(t=>{ (days[t.project] = days[t.project] || new Set()).add(t.date); });
   let best = '', bestN = 0;
   Object.keys(days).forEach(p=>{ const n = days[p].size; if(n>bestN){ best = p; bestN = n; } });
   return best;
@@ -1303,7 +1320,7 @@ function driverManualProject(driverCode, trips, period){
   const main = driverMainProject(trips);
   if(main) return main;
   const lastDay = period ? period+'-31' : '9999-12-31';
-  const past = state.trips.filter(t=>t.driverCode===driverCode && !isOffTrip(t) && t.status!==TRIP_CANCELLED && String(t.date)<=lastDay)
+  const past = state.trips.filter(t=>t.driverCode===driverCode && !isNoWorkTrip(t) && t.status!==TRIP_CANCELLED && String(t.date)<=lastDay)
     .sort(byDateDesc);
   return past.length ? past[0].project : '';
 }
@@ -1320,7 +1337,7 @@ function driverManualProject(driverCode, trips, period){
 // nhất (driverManualProject). Trả về null nếu loại này không áp dụng.
 function manualAllowanceProject(type, driverCode, trips, period){
   const ok = p => !!p && allowanceRateFor(type, p)!=null && allowanceAppliesToDriver(type, p, driverCode);
-  const worked = trips.filter(t=>!isOffTrip(t));
+  const worked = trips.filter(t=>!isNoWorkTrip(t));
   if(worked.length){
     const days = {};
     worked.forEach(t=>{ if(ok(t.project)) (days[t.project] = days[t.project] || new Set()).add(t.date); });
@@ -1336,7 +1353,7 @@ function manualAllowanceProject(type, driverCode, trips, period){
 function manualAllowanceSkipReason(type, driverCode, trips, period){
   const priced = Object.keys(type.rates||{}).filter(p=>type.rates[p]!=null);
   if(!priced.length) return 'chưa nhập đơn giá cho khách hàng nào (Cấu hình › Phụ cấp › Sửa)';
-  const worked = distinct(trips.filter(t=>!isOffTrip(t)).map(t=>t.project));
+  const worked = distinct(trips.filter(t=>!isNoWorkTrip(t)).map(t=>t.project));
   const ran = worked.length ? worked : distinct([driverManualProject(driverCode, trips, period)]);
   if(!ran.length) return 'lái xe chưa có chuyến nào nên chưa biết thuộc khách hàng nào';
   const pricedRan = ran.filter(p=>priced.includes(p));
@@ -1376,10 +1393,305 @@ function driverVehicleCapacity(driverCode){
 //     allowanceTripsFor/allowanceAppliesToDriver: để trống thì áp dụng cho
 //     mọi lái xe như cũ, chọn vài lái xe thì chuyến/ngày công của lái xe
 //     KHÁC không được tính (dù cùng chạy dự án đó).
+/* ---------------------------- PHỤ CẤP NGÀY LỄ (10/12/2026) ----------------------------
+   (1) ĐI LÀM — lái xe có kế hoạch trong ngày lễ (mọi dòng trừ Nghỉ, Lưu đêm, Huỷ): "tiền ngày làm"
+   = lương chuyến + tăng cường + lương ngày (lương cứng, đường dài theo ngày, lương trực),
+   KHÔNG gồm tiền ăn/phụ cấp khác. Dưới 500.000đ thì bù cho đủ 500.000đ, từ 500.000đ trở
+   lên thì cộng thêm 150.000đ.
+   (2) NGHỈ — mọi lái xe không đi làm hôm đó (dòng Nghỉ hoặc không có dòng nào): hưởng 1 ngày
+   lương = mức tháng theo khách + loại xe / ngày công chuẩn của khách (26/28). Khách và xe lấy
+   từ dòng Nghỉ; không có dòng thì lấy chuyến đi làm gần nhất. Không tính người đã nghỉ việc,
+   tạm nghỉ, chưa vào làm; ngày chưa nhập lịch (không ai có dòng nào) thì chưa xét.
+   Lượt ĐI LÀM phải duyệt V mới được cộng. Lượt NGHỈ TỰ CỘNG (ngày lễ bắt buộc trả lương), chỉ bấm X
+   khi cần loại trường hợp ngoại lệ.
+   Ngày nghỉ lễ được trả cũng tính là 1 NGÀY CÔNG cho phụ cấp đếm theo ngày (theo ngày công, đủ số ngày
+   tối thiểu, tỷ lệ ngày công), TRỪ phụ cấp ăn — cố định trong code, không cấu hình (xem calcPhuCap).
+   Danh sách ngày lễ và kết quả duyệt lưu ở bảng export_settings sẵn có (không cần thêm
+   cột/bảng): id "holidays" và "holiday_<ngày>_<mã lái xe>" — mỗi lượt duyệt 1 dòng riêng
+   để 2 người duyệt cùng lúc không ghi đè nhau. */
+const HOLIDAY_START = '2026-11-24'; // ngày bắt đầu áp dụng — ngày lễ trước đó không tính
+const HOLIDAY_MIN_DAY_PAY = 500000;
+const HOLIDAY_BONUS = 150000;
+const HOLIDAY_SETTINGS_ID = 'holidays';
+// Mặc định tới hết 2027 (sửa được trên web, tab "Danh sách ngày lễ"). Không gồm ngày nghỉ bù.
+const DEFAULT_HOLIDAYS = {
+  '2026-11-24':'Ngày Văn hóa Việt Nam',
+  '2027-01-01':'Tết Dương lịch',
+  '2027-02-04':'Tết Nguyên đán (28 tháng Chạp)',
+  '2027-02-05':'Tết Nguyên đán (29 tháng Chạp)',
+  '2027-02-06':'Tết Nguyên đán (mùng 1)',
+  '2027-02-07':'Tết Nguyên đán (mùng 2)',
+  '2027-02-08':'Tết Nguyên đán (mùng 3)',
+  '2027-04-16':'Giỗ Tổ Hùng Vương',
+  '2027-04-30':'Ngày Chiến thắng 30/4',
+  '2027-05-01':'Quốc tế Lao động',
+  '2027-07-27':'Ngày Thương binh, Liệt sĩ',
+  '2027-09-02':'Quốc khánh',
+  '2027-09-03':'Quốc khánh (ngày thứ hai)',
+  '2027-11-24':'Ngày Văn hóa Việt Nam',
+};
+function exportSettingById(id){ return (state.exportSettings||[]).find(d=>d.id===id) || null; }
+function holidayDays(){
+  const doc = exportSettingById(HOLIDAY_SETTINGS_ID);
+  const days = doc && doc.mapping && doc.mapping.days;
+  return days && typeof days==='object' ? days : DEFAULT_HOLIDAYS;
+}
+function holidayNameOf(date){ return String(date) < HOLIDAY_START ? '' : (holidayDays()[date] || ''); }
+function holidayReviewId(driverCode, date){ return `holiday_${date}_${driverCode}`; }
+// 'approved' | 'rejected' | '' (chờ duyệt). kind 'work' | 'rest': lịch sửa từ nghỉ sang đi làm (hoặc ngược
+// lại) thì kết quả duyệt cũ không còn hiệu lực.
+function holidayDecision(driverCode, date, kind){
+  const doc = exportSettingById(holidayReviewId(driverCode, date));
+  const m = doc && doc.mapping;
+  if(!m || (m.kind||'work')!==kind) return '';
+  return m.status==='approved' || m.status==='rejected' ? m.status : '';
+}
+function holidayDatesOf(period){
+  return Object.keys(holidayDays()).filter(d=>d>=HOLIDAY_START && getPeriod(d)===period).sort();
+}
+// Lái xe còn trong biên chế vào ngày đó (để trả lương nghỉ lễ)
+function holidayEmployed(driver, date){
+  if(driver.startDate && driver.startDate > date) return false;
+  if(driver.endDate && driver.endDate < date) return false;
+  if(driver.status===STATUS_RESIGNED) return !!driver.endDate;
+  return driver.status!=='Tạm nghỉ';
+}
+// 1 lượt nghỉ lễ: mức tháng theo khách + loại xe / ngày công chuẩn của khách
+function holidayRestDay(driver, date){
+  const own = state.trips.filter(t=>t.driverCode===driver.code && t.status!==TRIP_CANCELLED);
+  const dayRows = own.filter(t=>t.date===date);
+  const worked = own.filter(t=>!isNoWorkTrip(t)).sort(byDateDesc);
+  const src = dayRows.find(t=>isOffTrip(t) && customerByCode(t.project))
+    || worked.find(t=>t.date<date) || [...worked].reverse().find(t=>getPeriod(t.date)===getPeriod(date)) || null;
+  const plate = (src && src.plate) || driver.plate || '';
+  const veh = vehicleByPlate(plate);
+  const cap = veh ? veh.capacity : 0;
+  const cust = src ? customerByCode(src.project) : null;
+  let monthly = null, basis = '';
+  if(cust){
+    if(cust.calcMethod==='fixed'){
+      monthly = fixedMonthlyAmount(cust, cap); basis = 'lương cứng';
+      if(monthly==null && driver.hasFixedSalary) monthly = safeNum(driver.fixedSalaryAmount);
+    }else if(cust.calcMethod==='km'){
+      monthly = longHaulMonthlyAmount(cust, cap); basis = 'đường dài';
+    }else if(customerPaysStandby(cust)){
+      monthly = standbyMonthlyAmount(cust, cap); basis = 'lương trực';
+    }
+  }
+  const stdDays = cust ? custStdDays(cust) : 0;
+  const extra = monthly ? Math.round(monthly / stdDays) : 0;
+  const saved = holidayDecision(driver.code, date, 'rest');
+  return { kind:'rest', driverCode: driver.code, date, name: holidayNameOf(date), trips: dayRows,
+    project: cust ? cust.code : '', plate, monthly: monthly||0, basis, stdDays, extra, missing: !extra,
+    why: !cust ? 'Không rõ khách hàng' : `${cust.code} chưa có mức lương tháng`,
+    status: saved || (extra ? 'approved' : ''), auto: !saved && !!extra };
+}
+// Các lượt ngày lễ (đi làm + nghỉ) của 1 lái xe. trips: chuyến trong kỳ (đã bỏ Huỷ); info: calcLuongCoDinh().
+function holidayDriverDays(driverCode, trips, info, period){
+  const work = trips.filter(t=>!isNoWorkTrip(t) && holidayNameOf(t.date));
+  const driver = driverByCode(driverCode);
+  const rest = !driver ? [] : holidayDatesOf(period)
+    .filter(date=>!work.some(t=>t.date===date) && holidayEmployed(driver, date) && state.trips.some(t=>t.date===date))
+    .map(date=>holidayRestDay(driver, date));
+  return distinct(work.map(t=>t.date)).sort().map(date=>{
+    const dayTrips = work.filter(t=>t.date===date);
+    let tripPay = 0, missing = false;
+    dayTrips.forEach(t=>{ const price = tripUnitPrice(t); if(price===null) missing = true; else tripPay += price; });
+    const sumOf = lines=>(lines||[]).filter(l=>l.date===date).reduce((s,l)=>s+safeNum(l.amount), 0);
+    const workLines = (info.workDayLines||[]).filter(l=>l.date===date);
+    if(workLines.some(l=>l.why==='missing')) missing = true;
+    const dailyPay = sumOf(workLines.filter(l=>l.paid)) + sumOf(info.ntfDayLines) + sumOf(info.standbyLines);
+    const pay = tripPay + dailyPay;
+    const extra = pay < HOLIDAY_MIN_DAY_PAY ? HOLIDAY_MIN_DAY_PAY - pay : HOLIDAY_BONUS;
+    return { kind:'work', driverCode, date, name: holidayNameOf(date), trips: dayTrips, tripPay, dailyPay, pay, extra, missing,
+      status: holidayDecision(driverCode, date, 'work') };
+  }).concat(rest);
+}
+// Mọi lượt ngày lễ của kỳ (chưa chốt)
+function holidayItems(period){
+  if(isPeriodLocked(period)) return [];
+  if(!holidayDatesOf(period).length) return [];
+  const byDriver = new Map();
+  tripsOfPeriod(period).forEach(t=>{
+    if(t.status===TRIP_CANCELLED) return;
+    if(!byDriver.has(t.driverCode)) byDriver.set(t.driverCode, []);
+    byDriver.get(t.driverCode).push(t);
+  });
+  const items = [];
+  state.drivers.forEach(driver=>{
+    const trips = (byDriver.get(driver.code)||[]).sort(byDateDesc);
+    const hasWork = trips.some(t=>!isNoWorkTrip(t) && holidayNameOf(t.date));
+    items.push(...holidayDriverDays(driver.code, trips, hasWork ? calcLuongCoDinh(driver.code, trips) : {}, period));
+  });
+  return items.sort((a,b)=>String(a.date).localeCompare(String(b.date)) || String(a.driverCode).localeCompare(String(b.driverCode)));
+}
+
+/* ---- Cửa sổ duyệt V/X ngày lễ ---- */
+const holidayUi = { period:'', tab:'pending', draft:new Map() }; // draft: id lượt -> 'approved' | 'rejected' | ''
+const holidayKey = it=>holidayReviewId(it.driverCode, it.date);
+function openHolidayReview(period){
+  if(holidayUi.period!==period){ holidayUi.period = period; holidayUi.draft.clear(); }
+  const items = holidayItems(period);
+  holidayUi.tab = items.some(x=>!x.status) || !items.length ? 'pending' : 'done';
+  openModal(holidayModalHtml(items), { wide:true });
+  bindHolidayModal();
+}
+function redrawHolidayModal(){
+  replaceModalBody(holidayModalHtml(holidayItems(holidayUi.period)));
+  bindHolidayModal();
+}
+function holidayCanSave(){ return Auth.payrollCan('edit') && !storageErrors.exportSettings; }
+function holidayRowHtml(it, canEdit){
+  const key = holidayKey(it);
+  const value = holidayUi.draft.has(key) ? holidayUi.draft.get(key) : it.status;
+  const driver = driverByCode(it.driverCode);
+  const btn = (v, text, title)=>`<button type="button" class="btn sm ov-pick ${v==='approved'?'ov-yes':'ov-no'}${value===v?' active':''}" data-hl-id="${esc(key)}" data-hl-val="${v}" aria-pressed="${value===v}" title="${title}"${canEdit?'':' disabled'}>${text}</button>`;
+  const rest = it.kind==='rest';
+  const btn_ = v=>v==='approved' ? btn(v,'V', rest ? 'Duyệt — trả lương nghỉ lễ' : 'Duyệt — cộng phụ cấp ngày lễ') : btn(v,'X','Không cộng');
+  const plans = rest
+    ? `<div><span class="badge solid">Nghỉ lễ</span> ${it.project?esc(it.project):''} <span class="muted">${esc(it.plate)}</span></div>`
+      + (it.trips.length ? '' : '<div class="muted">Không có dòng lịch — lấy theo chuyến gần nhất</div>')
+    : it.trips.map(t=>`<div>${tripCustomerLabel(t)} ${tripTypeBadge(t)} <span class="muted">${esc(t.plate)}</span></div>`).join('');
+  const basis = rest
+    ? (it.missing ? '<span class="muted">—</span>' : `<b>${fmtMoney(it.monthly)}</b> ÷ ${it.stdDays}<br><span class="muted">mức tháng ${esc(it.basis)}</span>`)
+    : `<b>${fmtMoney(it.pay)}</b><br><span class="muted">chuyến ${fmtMoney(it.tripPay)} + ngày ${fmtMoney(it.dailyPay)}</span>`;
+  const result = it.missing
+    ? `<span class="badge warn">${rest ? esc(it.why) : 'Thiếu giá'}</span>`
+    : `<b>+${fmtMoney(it.extra)}</b>${rest?'':`<br><span class="muted">thành ${fmtMoney(it.pay+it.extra)}</span>`}`;
+  // Lượt nghỉ không có mức lương: vẫn bấm X được để khỏi nằm mãi ở "Chờ duyệt"
+  const actions = !it.missing ? btn_('approved') + btn_('rejected') : rest ? btn_('rejected') : '<span class="muted">Bổ sung giá trước</span>';
+  return `<tr${holidayUi.draft.has(key)?' class="ov-changed"':''}>
+    <td class="nowrap">${fmtDate(it.date)}<br><span class="muted">${esc(it.name)}</span></td>
+    <td class="nowrap"><b>${esc(it.driverCode)}</b>${driver?`<br><span class="muted">${esc(driver.name)}</span>`:''}</td>
+    <td class="ov-text">${plans}</td>
+    <td class="num nowrap">${basis}</td>
+    <td class="num nowrap">${result}</td>
+    <td class="nowrap ov-actions">${actions}${it.auto && !holidayUi.draft.has(key)?'<br><span class="muted">Tự cộng</span>':''}</td></tr>`;
+}
+function holidayListHtml(canEdit){
+  const days = holidayDays();
+  const dates = Object.keys(days).filter(d=>d>=HOLIDAY_START).sort();
+  return `<div class="tablewrap" style="max-height:50vh;overflow:auto;"><table>
+      <thead><tr><th>Ngày</th><th>Tên ngày lễ</th><th></th></tr></thead>
+      <tbody>${dates.map(d=>`<tr><td class="nowrap">${fmtDate(d)}</td><td>${esc(days[d])}</td>
+        <td><button type="button" class="btn sm danger" data-hl-del="${esc(d)}"${canEdit?'':' disabled'}>Bỏ</button></td></tr>`).join('')
+        || '<tr><td colspan="3" class="empty">Chưa có ngày lễ nào.</td></tr>'}</tbody>
+    </table></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+      <input type="date" id="hl-date" min="${HOLIDAY_START}" aria-label="Ngày lễ">
+      <input type="text" id="hl-name" placeholder="Tên ngày lễ" aria-label="Tên ngày lễ" style="flex:1;min-width:180px;">
+      <button type="button" class="btn" id="hl-add"${canEdit?'':' disabled'}>Thêm ngày</button>
+    </div>`;
+}
+function holidayModalHtml(items){
+  const pending = items.filter(x=>!x.status), done = items.filter(x=>x.status);
+  const tab = holidayUi.tab;
+  const list = tab==='done' ? done : pending;
+  const canEdit = holidayCanSave();
+  const changes = items.filter(x=>holidayUi.draft.has(holidayKey(x))).length;
+  const tabBtn = (id, label)=>`<button type="button" class="btn sm${tab===id?' primary':''}" data-hl-tab="${id}">${label}</button>`;
+  return `<h3>Phụ cấp ngày lễ — kỳ ${esc(periodLabelVi(holidayUi.period))}</h3>
+    ${ERROR_SLOT}
+    <p class="hint ov-intro"><b>Đi làm:</b> tiền ngày (lương chuyến + lương ngày, chưa gồm tiền ăn) dưới ${fmtMoney(HOLIDAY_MIN_DAY_PAY)} thì bù đủ ${fmtMoney(HOLIDAY_MIN_DAY_PAY)}; từ ${fmtMoney(HOLIDAY_MIN_DAY_PAY)} trở lên thì cộng ${fmtMoney(HOLIDAY_BONUS)}. <b>Nghỉ:</b> trả 1 ngày lương = mức tháng theo khách + loại xe ÷ ngày công chuẩn. Lượt đi làm: <b>V</b> = cộng · <b>X</b> = không cộng, chưa chọn thì chưa cộng. Lượt nghỉ: tự cộng, cũng tính 1 ngày công cho phụ cấp (trừ tiền ăn); bấm <b>X</b> nếu không trả và không tính công.</p>
+    ${storageErrors.exportSettings?'<div class="modal-error">Chưa lưu được — cần chạy file nang_cap_2026-11-12_mau_excel_va_lich_su.sql trong Supabase (SQL Editor) một lần.</div>':''}
+    ${!Auth.payrollCan('edit')?'<div class="modal-error">Tài khoản của bạn không có quyền sửa dữ liệu Lương lái xe nên chỉ xem được.</div>':''}
+    <div class="ov-tabs">${tabBtn('pending',`Chờ duyệt (${pending.length})`)}${tabBtn('done',`Đã tính / đã chọn (${done.length})`)}${tabBtn('list','Danh sách ngày lễ')}</div>
+    ${tab==='list' ? holidayListHtml(canEdit) : `<div class="tablewrap"><table class="ov-table">
+      <thead><tr><th>Ngày</th><th>Lái xe</th><th>Kế hoạch trong ngày</th><th class="num">Tiền ngày / Mức tháng</th><th class="num">Cộng thêm</th><th>Duyệt</th></tr></thead>
+      <tbody>${list.map(it=>holidayRowHtml(it, canEdit)).join('')
+        || `<tr><td colspan="6" class="empty">${tab==='done'?'Chưa có lượt nào.':'Không còn lượt nào chờ duyệt.'}</td></tr>`}</tbody>
+    </table></div>`}
+    <div class="modal-actions">
+      ${tab==='pending' && pending.some(x=>!x.missing) ? `<button type="button" class="btn ov-all" data-hl-all${canEdit?'':' disabled'}>Chọn V cho mọi dòng</button>` : ''}
+      <button type="button" class="btn" id="m-cancel">Đóng</button>
+      <button type="button" class="btn primary" id="hl-save"${canEdit && changes ? '' : ' disabled'}>Lưu${changes?` (${changes})`:''}</button>
+    </div>`;
+}
+// Thêm mới hoặc ghi đè các dòng export_settings theo id
+async function saveSettingDocs(docs){
+  const by = (SUPABASE_ENABLED && Auth.currentEmail()) || '', at = new Date().toISOString();
+  const rows = docs.map(d=>({ id:d.id, mapping:d.mapping, updatedAt:at, updatedBy:by }));
+  if(storageMode==='supabase') await addManyDocs('exportSettings', rows, { onConflict:'id' });
+  else await Promise.all(rows.map(r=>setDoc('exportSettings', r.id, r)));
+  // Cập nhật ngay trên màn hình, không đợi lượt đọc lại kế tiếp
+  const ids = new Set(rows.map(r=>r.id));
+  state.exportSettings = (state.exportSettings||[]).filter(d=>!ids.has(d.id)).concat(rows);
+}
+async function saveHolidayDays(days){
+  try{ await saveSettingDocs([{ id: HOLIDAY_SETTINGS_ID, mapping:{ days } }]); }
+  catch(e){ toast('Chưa lưu được danh sách ngày lễ: '+((e&&e.message)||e), 'danger'); return; }
+  render();
+  if(document.getElementById('hl-add')) redrawHolidayModal();
+}
+async function saveHolidayReview(){
+  const byKey = new Map(holidayItems(holidayUi.period).map(x=>[holidayKey(x), x]));
+  const changes = [...holidayUi.draft].filter(([key])=>byKey.has(key));
+  if(!changes.length) return;
+  if(guardPeriodEdit(changes.map(([key])=>byKey.get(key).date))) return;
+  const saveBtn = document.getElementById('hl-save');
+  if(saveBtn){ saveBtn.disabled = true; saveBtn.textContent = 'Đang lưu…'; }
+  try{
+    await saveSettingDocs(changes.map(([key, status])=>{
+      const it = byKey.get(key);
+      return { id:key, mapping:{ status, kind: it.kind, driverCode: it.driverCode, date: it.date } };
+    }));
+  }catch(e){
+    toast('Chưa lưu được kết quả duyệt: '+((e&&e.message)||e), 'danger');
+    if(document.getElementById('hl-save')) redrawHolidayModal();
+    return;
+  }
+  changes.forEach(([key])=>holidayUi.draft.delete(key));
+  render();
+  toast(`Đã lưu ${changes.length} lượt duyệt ngày lễ.`);
+  if(document.getElementById('hl-save')) redrawHolidayModal();
+}
+function bindHolidayModal(){
+  const box = document.getElementById('modalbox');
+  const items = ()=>holidayItems(holidayUi.period);
+  // Chọn lại đúng giá trị đang lưu thì bỏ khỏi danh sách thay đổi
+  const pick = (it, value)=>{ const key = holidayKey(it); if(value===it.status) holidayUi.draft.delete(key); else holidayUi.draft.set(key, value); };
+  box.querySelectorAll('[data-hl-tab]').forEach(b=>{ b.onclick = ()=>{ holidayUi.tab = b.dataset.hlTab; redrawHolidayModal(); }; });
+  box.querySelectorAll('[data-hl-id]').forEach(b=>{
+    b.onclick = ()=>{
+      const it = items().find(x=>holidayKey(x)===b.dataset.hlId);
+      if(it){
+        const key = holidayKey(it);
+        const cur = holidayUi.draft.has(key) ? holidayUi.draft.get(key) : it.status;
+        const val = b.dataset.hlVal;
+        pick(it, cur===val && !(it.kind==='rest' && val==='approved') ? '' : val); // bấm lại nút đang chọn = bỏ chọn
+      }
+      redrawHolidayModal();
+    };
+  });
+  const all = box.querySelector('[data-hl-all]');
+  if(all) all.onclick = ()=>{
+    items().filter(x=>!x.status && !x.missing).forEach(x=>pick(x, 'approved'));
+    redrawHolidayModal();
+  };
+  box.querySelectorAll('[data-hl-del]').forEach(b=>{
+    b.onclick = ()=>{
+      const days = { ...holidayDays() };
+      const d = b.dataset.hlDel;
+      if(!confirm(`Bỏ ngày lễ ${fmtDate(d)} (${days[d]})? Phụ cấp đã duyệt của ngày này sẽ không còn được cộng ở kỳ chưa chốt.`)) return;
+      delete days[d];
+      saveHolidayDays(days);
+    };
+  });
+  const add = box.querySelector('#hl-add');
+  if(add) add.onclick = ()=>{
+    const date = box.querySelector('#hl-date').value, name = box.querySelector('#hl-name').value.trim();
+    if(!date || !name){ toast('Nhập đủ ngày và tên ngày lễ.', 'danger'); return; }
+    if(date < HOLIDAY_START){ toast(`Phụ cấp ngày lễ chỉ áp dụng từ ${fmtDate(HOLIDAY_START)}.`, 'danger'); return; }
+    saveHolidayDays({ ...holidayDays(), [date]: name });
+  };
+  box.querySelector('#m-cancel').onclick = closeModal;
+  box.querySelector('#hl-save').onclick = saveHolidayReview;
+}
+
 function calcPhuCap(driver, trips, period){
   const capacity = driverVehicleCapacity(driver.code);
   const mainProject = driverManualProject(driver.code, trips, period);
-  const projectsRun = distinct(trips.filter(t=>!isOffTrip(t)).map(t=>t.project));
+  const projectsRun = distinct(trips.filter(t=>!isNoWorkTrip(t)).map(t=>t.project));
   const lines = [];
   const issues = []; // lý do thiếu đơn giá phụ cấp — hiện thành cảnh báo ở dòng lương
   let total = 0;
@@ -1412,6 +1724,19 @@ function calcPhuCap(driver, trips, period){
     total += amount;
   };
 
+  // Ngày nghỉ lễ (không bị bấm X) tính là 1 ngày công cho phụ cấp đếm theo NGÀY, trừ phụ cấp ăn. Ghi vào
+  // khách trên dòng Nghỉ; khách đó kỳ này lái xe không chạy thì ghi vào khách chạy nhiều ngày nhất.
+  const leaveMainProject = driverMainProject(trips);
+  const leaveDays = holidayDriverDays(driver.code, trips, {}, period)
+    .filter(h=>h.kind==='rest' && h.status!=='rejected')
+    .map(h=>({ id: (h.trips.find(isOffTrip)||{}).id || null, date: h.date, driverCode: driver.code, plate: h.plate,
+      project: projectsRun.includes(h.project) ? h.project : leaveMainProject, tripType:'standby' }))
+    .filter(x=>x.project);
+  // Khớp đúng chữ "ăn" đứng riêng — không dính "tăng cường"
+  const isMealType = at=>/(^|[\s(])ăn($|[\s)])/.test(String(at.name||'').normalize('NFC').toLowerCase());
+  const dayRowsOf = at=>isMealType(at) ? trips : trips.concat(leaveDays);
+  const leaveOf = (at, project)=>isMealType(at) ? [] : allowanceTripsFor(at, project, leaveDays).map(x=>({ date:x.date, tripId:x.id }));
+
   state.allowanceTypes.forEach(at=>{
     if(at.unit==='perPeriod'){
       projectsRun.forEach(project=>{
@@ -1433,14 +1758,14 @@ function calcPhuCap(driver, trips, period){
       });
     } else if(at.unit==='perDay'){
       const cap = allowanceCapOf(at);
-      const alloc = cap===null ? null : perDayAllocation(at, trips);
+      const alloc = cap===null ? null : perDayAllocation(at, dayRowsOf(at));
       projectsRun.forEach(project=>{
         const rate = allowanceRateFor(at, project);
         if(rate===null) return;
-        const days = tripDaysCount(allowanceTripsFor(at, project, trips));
+        const days = tripDaysCount(allowanceTripsFor(at, project, dayRowsOf(at)));
         if(days<=0) return;
         const amount = alloc ? perDayProjectAmount(alloc, project) : rate * days;
-        const line = { atId: at.id, project, name: `${at.name} (${project})`, target: driver.code, unit:at.unit, qty:days, rate, amount };
+        const line = { atId: at.id, project, name: `${at.name} (${project})`, target: driver.code, unit:at.unit, qty:days, rate, amount, leave: leaveOf(at, project) };
         if(amount < rate * days){ line.capped = true; line.cap = cap; }
         lines.push(line);
         total += amount;
@@ -1449,31 +1774,37 @@ function calcPhuCap(driver, trips, period){
       manualLine(at);
     } else if(at.unit==='perPeriodMinDays'){
       const minDays = safeNum(at.minDays) || 15;
-      // onceOnly (VD Phụ cấp điện thoại — lái xe chỉ có 1 số, không nhân
-      // theo số dự án chạy trong kỳ): chạy nhiều dự án đều đủ ngày công tối
-      // thiểu thì chỉ nhận đúng 1 lần, dừng ngay khi gặp dự án đủ điều kiện
-      // ĐẦU TIÊN — không cộng thêm cho các dự án đủ điều kiện còn lại.
-      for(const project of projectsRun){
-        const rate = allowanceRateFor(at, project);
-        if(rate===null) continue;
-        const days = tripDaysCount(allowanceTripsFor(at, project, trips));
-        if(days > minDays){
-          lines.push({ atId: at.id, project, name: `${at.name} (${project})`, target: driver.code, unit:at.unit, qty:1, rate, amount:rate });
-          total += rate;
-          if(at.onceOnly) break;
+      const daysOf = project=>tripDaysCount(allowanceTripsFor(at, project, dayRowsOf(at)));
+      const push = (project, rate)=>{
+        lines.push({ atId: at.id, project, name: `${at.name} (${project})`, target: driver.code, unit:at.unit, qty:1, rate, amount:rate });
+        total += rate;
+      };
+      if(at.onceOnly){
+        // Nhận 1 lần (VD Phụ cấp điện thoại — lái xe chỉ có 1 số): CỘNG ngày công của MỌI khách có đơn giá loại
+        // này (ngày chạy 2 khách chỉ tính 1), mức tiền theo khách chạy nhiều ngày nhất (10/12/2026).
+        const projects = projectsRun.filter(project=>allowanceRateFor(at, project)!==null && daysOf(project)>0);
+        const days = tripDaysCount(projects.flatMap(project=>allowanceTripsFor(at, project, dayRowsOf(at))));
+        if(days > minDays && projects.length){
+          const main = [...projects].sort((x,y)=>daysOf(y)-daysOf(x) || allowanceRateFor(at, y)-allowanceRateFor(at, x))[0];
+          push(main, allowanceRateFor(at, main));
         }
+      }else{
+        projectsRun.forEach(project=>{
+          const rate = allowanceRateFor(at, project);
+          if(rate!==null && daysOf(project) > minDays) push(project, rate);
+        });
       }
     } else if(at.unit==='perProratedMonth'){
       projectsRun.forEach(project=>{
         const rate = allowanceRateFor(at, project);
         if(rate===null) return;
         const standardDays = safeNum(at.standardDays) || 26;
-        const days = tripDaysCount(allowanceTripsFor(at, project, trips));
+        const days = tripDaysCount(allowanceTripsFor(at, project, dayRowsOf(at)));
         const paidDays = Math.min(days, standardDays);
         const amount = Math.round(rate * paidDays / standardDays);
         if(amount>0){
           lines.push({ atId: at.id, project, name:`${at.name} (${project})`, target: driver.code, unit:at.unit,
-            qty: days, rate: Math.round(rate/standardDays), amount });
+            qty: days, rate: Math.round(rate/standardDays), amount, leave: leaveOf(at, project) });
           total += amount;
         }
       });
@@ -1597,6 +1928,17 @@ function calcPayrollForDriver(driver, period){
   const deductionLines = deductionsOf(driver.code, period).sort(byDateDesc);
   const coDinhInfo = calcLuongCoDinh(driver.code, trips);
   const coDinh = coDinhInfo.actual;
+  // Phụ cấp ngày lễ — chỉ lượt đã duyệt V (xem PHỤ CẤP NGÀY LỄ)
+  const holidays = holidayDriverDays(driver.code, trips, coDinhInfo, period).filter(h=>h.status==='approved');
+  [['work','b:holiday','Phụ cấp ngày lễ'], ['rest','b:holidayRest','Lương nghỉ lễ']].forEach(([kind, key, name])=>{
+    const paid = holidays.filter(h=>h.kind===kind && !h.missing);
+    if(!paid.length) return;
+    const amount = paid.reduce((s,h)=>s+h.extra, 0);
+    phuCap.lines.push({ key, name, target: driver.code, unit:'perHoliday',
+      qty: paid.length, rate: Math.round(amount/paid.length), amount,
+      days: paid.map(h=>({ date:h.date, amount:h.extra })) });
+    phuCap.total += amount;
+  });
   const thuong = fuel.total;
   const khauTru = deductionLines.reduce((s,d)=>s+safeNum(d.amount),0);
   const tongThuNhap = coDinh + chuyen.total + tangCuong.total + phuCap.total + thuong;
@@ -1607,6 +1949,7 @@ function calcPayrollForDriver(driver, period){
   if(fuelMissing) warnings.push(`Thiếu chấm nhiên liệu kỳ này cho ${fuelMissing} xe khoán dầu`);
   (phuCap.issues||[]).forEach(msg=>warnings.push(msg));
   (coDinhInfo.issues||[]).forEach(msg=>warnings.push(msg));
+  holidays.filter(h=>h.missing).forEach(h=>warnings.push(`Ngày lễ ${fmtDate(h.date)} đã duyệt nhưng đang thiếu ${h.kind==='rest'?'mức lương tháng':'đơn giá'} nên chưa cộng`));
   return {
     driver, period, trips,
     cancelled: allTrips.length - trips.length,
@@ -1619,7 +1962,7 @@ function calcPayrollForDriver(driver, period){
     projects: distinct(trips.map(t=>t.project)),
     // Xe THỰC CHẠY trong kỳ (theo chuyến) — cột "Biển kiểm soát" ở Bảng lương
     // hiện các xe này thay vì xe đang gán hiện tại (có thể đã đổi sau kỳ).
-    plates: distinct(trips.filter(t=>!isOffTrip(t)).map(t=>t.plate)),
+    plates: distinct(trips.filter(t=>!isNoWorkTrip(t)).map(t=>t.plate)),
     deductionLines, fuelLines: fuel.lines,
     warnings,
   };
@@ -1698,7 +2041,9 @@ async function lockPeriod(period){
   // Đếm giống chuông + màn hình Kỳ lương: cảnh báo dữ liệu + số lái xe có dòng lương thiếu dữ liệu
   const warnCount = payrollIssuesFresh(period).length;
   const overlapPending = overlapItems(period).filter(x=>!x.status).length;
+  const holidayPending = holidayItems(period).filter(x=>!x.status).length;
   const msg = (warnCount ? `Kỳ này còn ${warnCount} việc cần xử lý (cảnh báo dữ liệu).\n\n` : '')
+    + (holidayPending ? `Còn ${holidayPending} lượt ngày lễ chưa duyệt — chưa được cộng.\n\n` : '')
     + (overlapPending ? `Còn ${overlapPending} chuyến trùng điểm chưa duyệt — đang tính theo mức thường.\n\n` : '')
     + `Chốt kỳ ${periodLabelVi(period)}? Sau khi chốt, bảng lương kỳ này được giữ nguyên và không thêm/sửa/xoá được chuyến, khấu trừ, nhiên liệu, chấm công của kỳ này nữa (trừ khi Mở chốt).`;
   if(!confirm(msg)) return;
@@ -1830,7 +2175,7 @@ function buildWarnings(period){
     if(!vehicleByPlate(t.plate)) w.push({text:`${ref}: biển số "${t.plate}" không có trong danh sách xe.`, go, kind:'noVehicle', key:t.plate, trip:t});
     if(!customerByCode(t.project)) w.push({text:`${ref}: mã khách hàng "${t.project}" chưa có trong mục Khách hàng.`, go, kind:'noCustomer', key:t.project, trip:t});
     const method = customerCalcMethod(t.project);
-    const zeroRevenue = isZeroRevenueTrip(t); // Trả hàng/Trực luôn 0đ, không cần đủ Tuyến đường/km
+    const zeroRevenue = isNoLookupTrip(t); // Trả hàng/Trực luôn 0đ, Lưu đêm luôn 150.000đ — không cần đủ Tuyến đường/km
     if(!zeroRevenue && (method==='route' || method==='tripPlusExtras') && !findRoute(t.project, t.route)){
       w.push({text:`${ref}: chưa có đơn giá cho "${t.project} — ${t.route}".`, go, kind:'noRoutePrice', key:t.project+'|'+t.route, trip:t});
     }
@@ -1879,7 +2224,7 @@ function buildWarnings(period){
     const types = list.map(tripTypeOf);
     const t0 = list[0];
     const who = `Lái xe ${t0.driverCode} ngày ${fmtDate(t0.date)}`;
-    if(types.includes('off') && types.some(x=>x!=='off')){
+    if(types.includes('off') && types.some(x=>x!=='off' && x!=='overnight')){
       w.push({text:`${who}: vừa ghi Nghỉ vừa có chuyến khác trong ngày — kiểm tra lại loại chuyến.`, go:()=>gotoTripGroup(list.map(t=>t.id), `${who}: vừa Nghỉ vừa có chuyến`)});
     }
     if(types.includes('standby') && types.some(x=>x==='normal' || x==='surge')){
@@ -1932,8 +2277,8 @@ const LOCAL_DB_KEY = 'vittrans_payroll_db_v8';
 // GỘP DANH SÁCH KHÁCH HÀNG (12/11/2026): ở kho chung, app đọc/ghi thêm bảng khách hàng của
 // Vận đơn để hiện CHUNG 1 danh sách, 1 form. Giữ nguyên khách hàng lương (mã, cách tính lương);
 // thông tin liên hệ (người phụ trách, SĐT, địa chỉ, MST) lưu ở dòng khách Vận đơn được nối qua
-// cột payroll_customers.vd_customer_id (file gop_kho_2_gop_khach_hang.sql).
-function enableVdCustomers(){ COLLECTIONS.vdCustomers = 'vdCustomers'; }
+// cột payroll_customers.vd_customer_id (file gop_kho_2_gop_khach_hang.sql). Được thêm vào COLLECTIONS
+// ngay sau khi biết có kết nối kho (xem 'COLLECTIONS.vdCustomers' ở phần lớp lưu trữ Supabase bên dưới).
 
 /* Dữ liệu mẫu minh hoạ, chỉ nạp khi chạy offline lần đầu (localStorage trống)
    để mở lên là thấy ngay hệ thống hoạt động. Không phải số liệu thật. */
@@ -2107,37 +2452,25 @@ function makeLocalDb(){
    request kèm theo access token của phiên đăng nhập (Auth module bên dưới)
    để RLS biết auth.uid() là ai — không đăng nhập thì bị chặn hết.
    ========================================================================= */
-// GỘP KHO (12/11/2026): phần mềm Lương đang chuyển sang dùng CHUNG kho dữ liệu
-// + tài khoản với phần mềm Vận đơn (thư mục van-don/). Trong lúc chuyển, app
-// chạy được với CẢ 2 kho:
-//   • mặc định: kho lương CŨ (như trước giờ — không ai bị ảnh hưởng);
-//   • mở địa chỉ có "?gop=1": chuyển trình duyệt này sang KHO CHUNG (nhớ lại
-//     cho các lần mở sau); "?gop=0": quay về kho cũ.
-// Khi đã chuyển xong dữ liệu và kiểm tra ổn: đổi DB_DEFAULT_MERGED thành true
-// là mọi người dùng kho chung.
-const DB_DEFAULT_MERGED = true;
-const DB_MODE_KEY = 'vittrans_db_mode';
-const MERGED_DB = (()=>{
-  try{
-    const q = new URLSearchParams(location.search).get('gop');
-    if(q === '1') localStorage.setItem(DB_MODE_KEY, 'gop');
-    else if(q === '0') localStorage.setItem(DB_MODE_KEY, 'cu');
-    const m = localStorage.getItem(DB_MODE_KEY);
-    return m === 'gop' ? true : m === 'cu' ? false : DB_DEFAULT_MERGED;
-  }catch(e){ return DB_DEFAULT_MERGED; }
-})();
-const SUPA_OLD = { url:'https://vacyyyqgnqwuastjimlz.supabase.co', key:'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZhY3l5eXFnbnF3dWFzdGppbWx6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkyNTEwNDQsImV4cCI6MjEwNDgyNzA0NH0.-HkI4Y8PS_oYbKdZ9ygNTRuXZNgLlIUkpBlDZbzr2ME' }; // kho lương cũ
-const SUPA_MERGED = { url:'https://xebjspjnitwicgefcxnk.supabase.co', key:'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhlYmpzcGpuaXR3aWNnZWZjeG5rIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODc4ODA1MzIsImV4cCI6MjEwMzQ1NjUzMn0.uBEroZifzLIkXhPyZN6zm4WrQFweY7OM9JvqG_PxTFo' }; // kho chung (kho của Vận đơn)
-const SUPABASE_URL = (MERGED_DB ? SUPA_MERGED : SUPA_OLD).url;
-const SUPABASE_ANON_KEY = (MERGED_DB ? SUPA_MERGED : SUPA_OLD).key;
+// Địa chỉ + khoá kho dữ liệu: đọc từ shared/config.js (nơi DUY NHẤT, dùng chung với app Vận đơn).
+// Phần mềm Lương và Vận đơn dùng CHUNG 1 kho + tài khoản (đã gộp xong; kho lương cũ đã bỏ hẳn).
+if(!window.VT_CONFIG){
+  // Trình duyệt còn giữ index.html cũ (chưa nạp shared/config.js) → tự lấy file (đồng bộ, chỉ chạy ở trường hợp hiếm này).
+  try{ const x = new XMLHttpRequest(); x.open('GET', 'shared/config.js?t='+Date.now(), false); x.send(); if(x.status === 200) (0, eval)(x.responseText); }catch(e){}
+}
+if(!window.VT_CONFIG){
+  document.body.innerHTML = '<p style="font:16px sans-serif;padding:40px;color:#b45309">Không tải được cấu hình (shared/config.js). Bấm Ctrl+F5 để tải lại trang.</p>';
+  throw new Error('Thiếu shared/config.js');
+}
+const SUPABASE_URL = window.VT_CONFIG.supabaseUrl;
+const SUPABASE_ANON_KEY = window.VT_CONFIG.supabaseKey;
 // Đặt cả hằng trên thành '' để tắt hẳn, quay lại chạy offline (localStorage).
 const SUPABASE_ENABLED = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
-if(MERGED_DB && SUPABASE_ENABLED) enableVdCustomers();
+// Có kết nối kho → app đọc/ghi thêm bảng khách hàng của Vận đơn (xem chú thích ở COLLECTIONS).
+if(SUPABASE_ENABLED) COLLECTIONS.vdCustomers = 'vdCustomers';
 // Gợi ý khi database thiếu cột/bảng mà bản app.js này cần (cấu trúc đầy đủ
 // luôn ở supabase_setup.sql, câu kiểm tra ở README).
-const DB_UPGRADE_HINT = MERGED_DB
-  ? 'kho chung chưa chạy file gop_kho_1_tao_bang_luong.sql (xem mục "Gộp kho" trong README.md)'
-  : 'xem mục "Database Supabase" trong README.md để nâng cấp';
+const DB_UPGRADE_HINT = 'kho chung chưa chạy file gop_kho_1_tao_bang_luong.sql (xem mục "Gộp kho" trong README.md)';
 
 /* =========================================================================
    ĐĂNG NHẬP (Supabase Auth) — CHỈ áp dụng khi SUPABASE_ENABLED. Mỗi người
@@ -2149,9 +2482,8 @@ const DB_UPGRADE_HINT = MERGED_DB
    ========================================================================= */
 // Kho chung: dùng CHUNG phiên đăng nhập với phần Vận đơn (van-don/script.js lưu
 // phiên bằng thư viện supabase-js ở khoá 'vittrans-auth') — đăng nhập 1 lần ở
-// bên nào cũng vào được bên kia. Kho cũ: khoá riêng như trước.
-const OLD_AUTH_SESSION_KEY = 'vittrans_auth_session';
-const AUTH_SESSION_KEY = MERGED_DB ? 'vittrans-auth' : OLD_AUTH_SESSION_KEY;
+// bên nào cũng vào được bên kia.
+const AUTH_SESSION_KEY = 'vittrans-auth';
 const AUTH_LOCK_NAME = 'lock:vittrans-auth'; // trùng tên khoá mà supabase-js dùng khi làm mới phiên
 // Các module có báo cáo ở trang Tổng quan (xem renderHome) — đúng tên module
 // trong bảng department_permissions bên Vận đơn.
@@ -2187,14 +2519,13 @@ const Auth = (()=>{
   function accessToken(){ return session ? session.access_token : null; }
   function isLoggedIn(){ return !!session; }
   function isAdmin(){ return !!(profile && profile.role === 'admin' && profile.is_active); }
-  // Kho cũ: ai đăng nhập cũng toàn quyền (như trước). Kho chung: theo phòng ban;
-  // quyền chưa tải xong thì tạm cho qua (máy chủ vẫn chặn thật bằng RLS).
-  function payrollCan(action){ return !MERGED_DB || !payrollPerm || !!payrollPerm[action]; }
-  function payrollPermReady(){ return !MERGED_DB || !!payrollPerm; }
-  function customersCan(action){ return !MERGED_DB || !customersPerm || !!customersPerm[action]; }
+  // Quyền theo phòng ban; quyền chưa tải xong thì tạm cho qua (máy chủ vẫn chặn thật bằng RLS).
+  function payrollCan(action){ return !payrollPerm || !!payrollPerm[action]; }
+  function payrollPermReady(){ return !!payrollPerm; }
+  function customersCan(action){ return !customersPerm || !!customersPerm[action]; }
   // Khác payrollCan: chưa tải xong quyền thì trả về false (không hiện báo cáo
   // rồi mới ẩn đi) — render() chạy lại ngay khi loadProfile() xong.
-  function moduleCan(m, action){ return MERGED_DB && !!modulePerms && !!(modulePerms[m] && modulePerms[m][action||'view']); }
+  function moduleCan(m, action){ return !!modulePerms && !!(modulePerms[m] && modulePerms[m][action||'view']); }
   function currentEmail(){ return session ? session.user.email : ''; }
   function currentUserId(){ return session ? session.user.id : null; }
 
@@ -2208,10 +2539,8 @@ const Auth = (()=>{
   }
   function fromAuthJson(json){
     const expires_at = Math.floor(Date.now()/1000) + json.expires_in;
-    // Kho chung: lưu nguyên dạng supabase-js đọc được (để trang Vận đơn dùng chung phiên)
-    if(MERGED_DB) return { ...json, expires_at };
-    return { access_token:json.access_token, refresh_token:json.refresh_token,
-      expires_at, user:{ id:json.user.id, email:json.user.email } };
+    // Lưu nguyên dạng supabase-js đọc được (để trang Vận đơn dùng chung phiên)
+    return { ...json, expires_at };
   }
   function scheduleRefresh(){
     if(refreshTimer){ clearTimeout(refreshTimer); refreshTimer = null; }
@@ -2220,15 +2549,13 @@ const Auth = (()=>{
     refreshTimer = setTimeout(()=>{ refresh().catch(()=>{}); }, ms);
   }
   async function refreshNowRaw(){
-    if(MERGED_DB){
-      // Trang Vận đơn (tab khác) có thể vừa làm mới phiên xong — đọc lại, còn hạn thì dùng luôn
-      // (mã làm mới chỉ dùng được 1 lần, 2 bên cùng làm mới sẽ hỏng phiên).
-      const before = session && session.refresh_token;
-      load();
-      if(session && session.refresh_token !== before && session.expires_at*1000 - Date.now() > 90000){
-        scheduleRefresh();
-        return session.access_token;
-      }
+    // Trang Vận đơn (tab khác) có thể vừa làm mới phiên xong — đọc lại, còn hạn thì dùng luôn
+    // (mã làm mới chỉ dùng được 1 lần, 2 bên cùng làm mới sẽ hỏng phiên).
+    const before = session && session.refresh_token;
+    load();
+    if(session && session.refresh_token !== before && session.expires_at*1000 - Date.now() > 90000){
+      scheduleRefresh();
+      return session.access_token;
     }
     if(!session || !session.refresh_token) throw new Error('Không có phiên để làm mới.');
     const json = await authFetch('/token?grant_type=refresh_token', { refresh_token: session.refresh_token });
@@ -2239,7 +2566,7 @@ const Auth = (()=>{
   let refreshing = null; // các lượt gọi trùng lúc dùng chung 1 lần làm mới
   function refresh(){
     if(refreshing) return refreshing;
-    const run = ()=> (MERGED_DB && navigator.locks && navigator.locks.request)
+    const run = ()=> (navigator.locks && navigator.locks.request)
       ? navigator.locks.request(AUTH_LOCK_NAME, refreshNowRaw) : refreshNowRaw();
     refreshing = Promise.resolve().then(run).finally(()=>{ refreshing = null; });
     return refreshing;
@@ -2252,17 +2579,17 @@ const Auth = (()=>{
     const why = deniedReason();
     if(why){ await signOut(); throw new Error(why); }
   }
-  // Kho chung: tài khoản bị khoá / chưa được Admin duyệt / chưa có phòng ban thì không cho vào
+  // Tài khoản bị khoá / chưa được Admin duyệt / chưa có phòng ban thì không cho vào
   // (cùng quy tắc với phần Vận đơn). null = được vào.
   function deniedReason(){
-    if(!MERGED_DB || !session) return null;
+    if(!session) return null;
     if(!profile) return 'Tài khoản chưa có hồ sơ phân quyền — liên hệ Admin.';
     if(!profile.active) return 'Tài khoản đã bị khóa hoặc chưa được Admin kích hoạt.';
     if(!profile.is_admin && !profile.department) return 'Tài khoản chưa được gán phòng ban — liên hệ Admin.';
     return null;
   }
   async function signOut(){
-    try{ if(session) await fetch(`${SUPABASE_URL}/auth/v1/logout${MERGED_DB?'?scope=local':''}`, { method:'POST', headers:{ apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+session.access_token } }); }catch(e){}
+    try{ if(session) await fetch(`${SUPABASE_URL}/auth/v1/logout?scope=local`, { method:'POST', headers:{ apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+session.access_token } }); }catch(e){}
     clear();
   }
   async function loadProfile(){
@@ -2270,9 +2597,9 @@ const Auth = (()=>{
     const doGet = ()=>fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(session.user.id)}&select=*`, {
       headers:{ apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+session.access_token },
     });
-    const res = MERGED_DB ? await withAuthRetry(doGet) : await doGet();
+    const res = await withAuthRetry(doGet);
     if(res.ok){ const rows = await res.json(); profile = rows[0] || null; }
-    if(MERGED_DB && res.ok){
+    if(res.ok){
       // Hồ sơ ở kho chung dùng cột is_admin/active/department (của Vận đơn) —
       // quy về role/is_active để phần còn lại của app dùng như cũ.
       let perm = PERM_NONE, cperm = PERM_NONE;
@@ -2320,8 +2647,8 @@ const Auth = (()=>{
 
   load();
   if(session) scheduleRefresh();
-  // Kho chung: tab khác (trang Vận đơn) đăng xuất / làm mới phiên → theo ngay
-  if(MERGED_DB) window.addEventListener('storage', e=>{
+  // Tab khác (trang Vận đơn) đăng xuất / làm mới phiên → theo ngay
+  window.addEventListener('storage', e=>{
     if(e.key !== AUTH_SESSION_KEY) return;
     const had = !!session;
     load();
@@ -2339,7 +2666,7 @@ const Auth = (()=>{
 // tình đặt tên bảng chuẩn snake_case, khác hẳn key JS.
 const SUPA_TABLE = {
   drivers:'drivers', vehicles:'vehicles', routes:'routes',
-  customers: MERGED_DB ? 'payroll_customers' : 'customers', // kho chung đã có bảng "customers" của Vận đơn
+  customers:'payroll_customers', // bảng "customers" là của Vận đơn (xem vdCustomers)
   vdCustomers:'customers',
   allowanceTypes:'allowance_types', allowanceConfigs:'allowance_configs', allowanceUsage:'allowance_usage',
   trips:'trips', deductions:'deductions', fuelLogs:'fuel_logs', fuelPrices:'fuel_prices',
@@ -2436,7 +2763,7 @@ function makeSupabaseDb(){
     // cần) — PostgREST trả PGRST204/PGRST205/42P01. Báo rõ cách khắc phục thay
     // vì nguyên văn lỗi kỹ thuật.
     if(/PGRST20[45]|42P01|42703|schema cache|does not exist/i.test(body)){
-      if(MERGED_DB && /PGRST205|42P01/.test(body)) throw new Error('Kho chung chưa có bảng lương — cần chạy file gop_kho_1_tao_bang_luong.sql trong Supabase của Vận đơn (xem mục "Gộp kho" trong README.md).');
+      if(/PGRST205|42P01/.test(body)) throw new Error('Kho chung chưa có bảng lương — cần chạy file gop_kho_1_tao_bang_luong.sql trong Supabase của Vận đơn (xem mục "Gộp kho" trong README.md).');
       throw new Error(`Database Supabase chưa được nâng cấp cho bản app này (thiếu cột/bảng mới) — ${DB_UPGRADE_HINT}.`);
     }
     throw new Error(`Supabase lỗi khi ${action} "${key}": ${res.status} ${body}`);
@@ -2743,12 +3070,7 @@ function renderStorageBadge(){
   // Kết nối bình thường (cloud/Supabase) thì ẩn hẳn dòng trạng thái này đi —
   // chỉ còn hiện khi CÓ VẤN ĐỀ thật sự cần người dùng biết (chưa kết nối
   // được dữ liệu dùng chung, đang chạy tạm bằng dữ liệu máy này).
-  if(storageMode === 'supabase' && MERGED_DB !== DB_DEFAULT_MERGED){
-    // Đang trong giai đoạn gộp kho: trình duyệt này dùng kho KHÁC mặc định — báo rõ để khỏi nhầm
-    wrap.hidden = false;
-    dot.className = 'storagedot local';
-    label.textContent = MERGED_DB ? 'Đang dùng KHO CHUNG (chạy thử)' : 'Đang dùng kho lương cũ';
-  }else if(storageMode === 'cloud' || storageMode === 'supabase'){
+  if(storageMode === 'cloud' || storageMode === 'supabase'){
     wrap.hidden = true;
   }else if(storageMode === 'fallback'){
     wrap.hidden = false;
@@ -2816,42 +3138,28 @@ const VD = 'van-don/index.html'; // phần Vận đơn & Nhà thầu (thư mục
 // Vận đơn dùng đúng hợp đồng ?view=&tab=&scope= đã có sẵn ở van-don/script.js;
 // nav:'id' là id trong SECTIONS (app này). icon là tên trong ICONS của IIFE
 // "giao diện mới" cuối file (hàm icon()/render ở đó, mảng này chỉ là dữ liệu).
-const TOP_NAV = [
-  { id:'home', label:'Tổng quan', icon:'home', nav:'home' },
-  { id:'keplan', label:'Kế hoạch', icon:'truck', items:[
-      { label:'Lịch lái xe', icon:'truck', nav:'trips' },
-      { label:'Đơn hàng', icon:'clipboard', href:VD+'?view=orders' },
-  ]},
-  { id:'vanhanh', label:'Vận hành', icon:'wallet', items:[
-      { label:'Kỳ lương', icon:'calendarCheck', nav:'kyluong' },
-      { label:'Bảng lương', icon:'wallet', nav:'payroll' },
-      { label:'Chấm công phụ cấp', icon:'clipboard', nav:'allowanceUsage' },
-      { label:'Nhiên liệu xe', icon:'fuel', nav:'fuel' },
-      { label:'Khấu trừ lái xe', icon:'minusCircle', nav:'deductions' },
-  ]},
-  { id:'doixe', label:'Đội xe', icon:'bus', items:[
-      { label:'Lái xe', icon:'idCard', nav:'cfg-drivers' },
-      { label:'Xe', icon:'bus', nav:'cfg-vehicles' },
-      { label:'Lương theo dự án', icon:'building', nav:'cfg-customers' },
-      { label:'Lương theo tuyến', icon:'route', nav:'cfg-routes' },
-      { label:'Phụ cấp', icon:'coins', nav:'cfg-allowance' },
-      { label:'Mẫu bảng công', icon:'sheet', nav:'cfg-bangcong' },
-  ]},
-  { id:'danhmuc', label:'Danh mục', icon:'building', items:[
-      { label:'Khách hàng', icon:'building', href:VD+'?view=customers&scope=customers' },
-      { label:'Nhà cung cấp', icon:'fileText', href:VD+'?view=contractors&tab=onboarding&scope=contractors' },
-      { label:'Quản lý bảng kê', icon:'sheet', href:VD+'?view=contractors&tab=reconciliation&scope=contractors' },
-      { label:'Quản lý tài liệu', icon:'fileText', href:VD+'?view=contractors&tab=documents&scope=contractors' },
-      { label:'Tìm kiếm nhà thầu', icon:'search', href:VD+'?view=contractors&tab=leads&scope=contractors' },
-  ]},
-  { id:'quantri', label:'Quản trị', icon:'shield', items:[
-      ...(MERGED_DB
-        ? [{ label:'Tài khoản & phân quyền', icon:'userCog', href:VD+'?view=admin&scope=admin', adminOnly:true }]
-        : [{ label:'Người dùng', icon:'userCog', nav:'cfg-users', adminOnly:true }]),
-      ...(MERGED_DB ? [{ label:'Lịch sử thay đổi', icon:'history', nav:'audit', adminOnly:true }] : []),
-      { label:'Hướng dẫn sử dụng', icon:'help', nav:'guide' },
-  ]},
-];
+// Menu trên cùng: KHÔNG khai báo ở đây nữa — đọc từ shared/menu.js (VT_MENU), nơi DUY NHẤT
+// khai báo menu cho cả app Lương lẫn Vận đơn. Mục có "section" → nav (trang trong app này);
+// mục có "vd" → href sang van-don/index.html. Muốn thêm/đổi/bỏ chức năng: sửa shared/menu.js.
+function buildTopNavFromShared(){
+  const M = window.VT_MENU;
+  if(!Array.isArray(M)){
+    // Gặp khi trình duyệt còn giữ index.html cũ (chưa nạp shared/menu.js) — hiện menu tối thiểu, không trắng trang.
+    console.error('[menu] Không nạp được shared/menu.js — đang dùng menu tối thiểu. Bấm Ctrl+F5 để tải lại.');
+    return [{ id:'home', label:'Tổng quan', icon:'home', nav:'home' }];
+  }
+  const conv = it => {
+    const o = { label:it.label, icon:it.icon };
+    if(it.vd !== undefined) o.href = VD+'?'+it.vd; else o.nav = it.section;
+    if(it.adminOnly) o.adminOnly = true;
+    return o;
+  };
+  return M.map(g=>{
+    if(!g.items) return { id:g.id, label:g.label, icon:g.icon, nav:g.section };
+    return { id:g.id, label:g.label, icon:g.icon, items:g.items.map(conv) };
+  });
+}
+const TOP_NAV = buildTopNavFromShared();
 // Hoisted (function declaration) — chỗ "KHỞI ĐỘNG" cuối file gọi render() RẤT
 // SỚM khi đã đăng nhập sẵn, TRƯỚC khi IIFE "giao diện mới" (cũng cuối file)
 // chạy tới và gán window.renderNav = ... đè lên hàm thật. Không có hàm rỗng
@@ -2878,7 +3186,7 @@ function syncPeriodUi(){
    ========================================================================= */
 const homeReport = { key:'', loading:false, error:'', orders:null, recons:null, contractors:null };
 function homeCan(m){
-  if(m === 'payroll') return MERGED_DB ? Auth.moduleCan('payroll') : true;
+  if(m === 'payroll') return Auth.moduleCan('payroll');
   return Auth.moduleCan(m);
 }
 async function homeFetch(path){
@@ -2980,29 +3288,23 @@ function renderHome(){
   if(homeCan('payroll')) main.push(homePayrollSection(period));
   if(homeCan('orders')) main.push(homeOrdersSection());
   if(homeCan('contractors') || homeCan('reconciliations')) sub.push(homeContractorsSection());
-  if(homeCan('customers') && MERGED_DB) sub.push(homeCustomersSection());
+  if(homeCan('customers')) sub.push(homeCustomersSection());
   const parts = [];
   if(main.length) parts.push(`<div class="dash-row dash-row-main">${main.join('')}</div>`);
   if(sub.length) parts.push(`<div class="dash-row dash-row-sub">${sub.join('')}</div>`);
-  const permsLoaded = !SUPABASE_ENABLED || !MERGED_DB || Auth.payrollPermReady();
+  const permsLoaded = !SUPABASE_ENABLED || Auth.payrollPermReady();
   return `<div class="dash">
     <div class="pagehead"><div><h1>Tổng quan</h1><p>Báo cáo tổng hợp kỳ ${esc(periodLabelVi(period))}${Auth.isAdmin()?' — toàn bộ phân hệ':' — theo quyền của phòng ban'}.</p></div></div>
     ${homeReport.error ? `<div class="hint merged-note merged-err">${esc(homeReport.error)}</div>` : ''}
     ${parts.length ? parts.join('') : `<div class="dash-empty dash-empty-big">${permsLoaded ? 'Tài khoản này chưa được cấp quyền xem báo cáo nào. Liên hệ Admin (Quản trị › Tài khoản &amp; phân quyền).' : 'Đang tải quyền tài khoản…'}</div>`}
   </div>`;
 }
-// Giai đoạn gộp kho: báo rõ trình duyệt này đang dùng kho nào (khi khác mặc định) và
-// lỗi "kho chung chưa có bảng lương" (chưa chạy file SQL gộp) — trước đây lỗi tải bảng
-// chỉ ghi vào console, người dùng chỉ thấy bảng trống.
+// Báo lỗi "kho chung chưa có bảng lương" (chưa chạy file SQL gộp) / mất mạng — trước đây
+// lỗi tải bảng chỉ ghi vào console, người dùng chỉ thấy bảng trống.
 function mergedNoticeHtml(){
   if(!SUPABASE_ENABLED || storageMode === 'cloud' || storageMode === 'fallback') return '';
   let html = '';
-  if(MERGED_DB !== DB_DEFAULT_MERGED){
-    html += MERGED_DB
-      ? `<div class="hint merged-note">Trình duyệt này đang <b>chạy thử KHO CHUNG</b> (dữ liệu lương + vận đơn chung một nơi). <a href="index.html?gop=0">Quay về kho lương cũ</a></div>`
-      : `<div class="hint merged-note">Trình duyệt này đang dùng <b>kho lương cũ</b>. <a href="index.html?gop=1">Sang kho chung</a></div>`;
-  }
-  const err = MERGED_DB && Auth.payrollCan('view') && (storageErrors.drivers || storageErrors.trips || storageErrors.customers);
+  const err = Auth.payrollCan('view') && (storageErrors.drivers || storageErrors.trips || storageErrors.customers);
   // "Failed to fetch" = trình duyệt không gửi được yêu cầu (mất mạng/Wi-Fi
   // chập chờn), không phải lỗi dữ liệu — báo dễ hiểu; app tự thử lại mỗi 6s
   // và dòng này tự mất khi đọc lại được.
@@ -3526,6 +3828,13 @@ function buildPayrollIssues(period){
       sub: issueAffected(new Map(distinct(overlapPending.map(x=>x.t.driverCode)).sort().map(c=>[c,'']))),
       go:()=>openOverlapReview(period) });
   }
+  const holidayPending = holidayItems(period).filter(x=>!x.status);
+  if(holidayPending.length){
+    out.push({ kind:'holidayReview', cat:'trips', btn:'Xử lý', note:'Duyệt V/X từng lượt',
+      text:`${holidayPending.length} lượt ngày lễ cần xử lý`,
+      sub: issueAffected(new Map(distinct(holidayPending.map(x=>x.driverCode)).sort().map(c=>[c,'']))),
+      go:()=>openHolidayReview(period) });
+  }
 
   // (A) Cảnh báo dữ liệu — chuyến cùng 1 nguyên nhân gom thành 1 việc
   const priceCovered = new Set(); // chuyến thiếu giá đã có việc riêng (không lặp ở phần dòng lương)
@@ -3558,7 +3867,7 @@ function buildPayrollIssues(period){
       it.affected.set(code, '');
     });
     // Chuyến chưa tính được đơn giá mà phần (A) chưa nêu
-    const loose = (r.trips||[]).filter(t=>!isOffTrip(t) && tripUnitPrice(t)===null && !priceCovered.has(t.id));
+    const loose = (r.trips||[]).filter(t=>!isNoWorkTrip(t) && tripUnitPrice(t)===null && !priceCovered.has(t.id));
     if(loose.length){
       out.push({ kind:'priceOther', cat:'trips', where:'Lịch lái xe',
         text:`${code} — ${r.driver.name}: ${loose.length} chuyến chưa tính được đơn giá`,
@@ -3628,7 +3937,6 @@ const SECTIONS = {
   'cfg-routes':   { render: renderRoutes,          bind: bindRoutes },
   'cfg-allowance':{ render: renderAllowanceConfig, bind: bindAllowanceConfig },
   'cfg-bangcong': { render: renderBangCongConfig,  bind: bindBangCongConfig },
-  'cfg-users':    { render: renderUsers,           bind: bindUsers },
   guide:          { render: renderGuide,           bind: bindGuide },
   audit:          { render: renderAudit,           bind: bindAudit },
 };
@@ -3694,11 +4002,8 @@ function render(){
 
   renderNav();
   syncPeriodUi();
-  // "Người dùng" chỉ dành cho admin — nếu mất quyền admin (hoặc URL cũ còn
-  // lưu section này từ lúc còn admin) giữa chừng thì tự quay về Bảng lương
-  // thay vì vẽ ra 1 trang trống/lỗi do renderUsers() không được phép gọi.
-  if(currentSection === 'cfg-users' && !Auth.isAdmin()) currentSection = 'payroll';
-  if(currentSection === 'audit' && !(MERGED_DB && Auth.isAdmin())) currentSection = 'home';
+  // "Lịch sử thay đổi" chỉ dành cho admin — mất quyền admin giữa chừng thì quay về Trang chủ.
+  if(currentSection === 'audit' && !Auth.isAdmin()) currentSection = 'home';
   let section = SECTIONS[currentSection] || SECTIONS.home;
   if(currentSection !== 'home' && currentSection !== 'guide' && currentSection !== 'audit' && Auth.payrollPermReady() && !Auth.payrollCan('view')){
     section = { render: renderNoPayrollAccess, bind: ()=>{} };
@@ -4134,85 +4439,6 @@ function bindRowActions(onEdit, onDelete){
 }
 
 /* =========================================================================
-   MÀN HÌNH: NGƯỜI DÙNG (chỉ admin thấy trong nav, xem renderNav()/render())
-   — quản lý QUYỀN của tài khoản đã có, KHÔNG tạo tài khoản mới trong app
-   (tạo qua Supabase Dashboard → Authentication → Add user, xem README) vì
-   tạo tài khoản cần service_role key — không thể làm an toàn từ trình
-   duyệt. Dữ liệu KHÔNG đi qua db/state chung (không polling định kỳ như
-   các collection khác) — tự tải lại mỗi khi vào trang, đủ dùng vì đây là
-   màn hình ít thao tác.
-   ========================================================================= */
-async function fetchProfiles(){
-  const res = await Auth.withAuthRetry(()=>fetch(`${SUPABASE_URL}/rest/v1/profiles?select=*&order=created_at.asc`, {
-    headers:{ apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+(Auth.accessToken()||SUPABASE_ANON_KEY) },
-  }));
-  if(!res.ok) throw new Error('Không tải được danh sách người dùng.');
-  return res.json();
-}
-async function patchProfile(id, patch){
-  const res = await Auth.withAuthRetry(()=>fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(id)}`, {
-    method:'PATCH',
-    headers:{ apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+(Auth.accessToken()||SUPABASE_ANON_KEY),
-      'Content-Type':'application/json', Prefer:'return=minimal' },
-    body: JSON.stringify(patch),
-  }));
-  if(!res.ok) throw new Error('Cập nhật quyền lỗi (chỉ admin mới sửa được).');
-}
-function renderUsers(){
-  return `
-    <div class="pagehead">
-      <div><h1>Người dùng</h1><p>Quản lý quyền truy cập của từng tài khoản đã đăng nhập.</p></div>
-    </div>
-    <div class="tablewrap"><table>
-      <thead><tr><th>Email</th><th>Ngày tạo</th><th>Quyền</th><th>Trạng thái</th></tr></thead>
-      <tbody id="users-tbody"><tr><td colspan="4" class="empty">Đang tải…</td></tr></tbody>
-    </table></div>`;
-}
-function bindUsers(){
-  loadUsersTable();
-}
-async function loadUsersTable(){
-  const tbody = document.getElementById('users-tbody');
-  if(!tbody) return;
-  const myId = Auth.currentUserId();
-  try{
-    const rows = await fetchProfiles();
-    const tbodyNow = document.getElementById('users-tbody');
-    if(!tbodyNow) return; // đã chuyển sang màn hình khác trong lúc chờ tải
-    tbodyNow.innerHTML = rows.map(u=>{
-      const isSelf = u.id === myId;
-      return `<tr data-user-id="${esc(u.id)}">
-        <td>${esc(u.email)}${isSelf?' <span class="badge neutral">Bạn</span>':''}</td>
-        <td class="muted">${u.created_at?fmtDate(u.created_at):''}</td>
-        <td><select class="user-role" data-user-id="${esc(u.id)}"${isSelf?' disabled title="Không tự đổi quyền của chính mình"':''}>
-          <option value="user"${u.role==='user'?' selected':''}>Nhân viên</option>
-          <option value="admin"${u.role==='admin'?' selected':''}>Admin (toàn quyền)</option>
-        </select></td>
-        <td><label class="checkrow-inline"><input type="checkbox" class="user-active" data-user-id="${esc(u.id)}"${u.is_active?' checked':''}${isSelf?' disabled title="Không tự khoá chính mình"':''}> Đang hoạt động</label></td>
-      </tr>`;
-    }).join('') || `<tr><td colspan="4" class="empty">Chưa có người dùng nào — tạo tài khoản qua Supabase Dashboard rồi đăng nhập thử 1 lần.</td></tr>`;
-    tbodyNow.querySelectorAll('.user-role').forEach(sel=>{
-      sel.onchange = async ()=>{
-        sel.disabled = true;
-        try{ await patchProfile(sel.dataset.userId, { role: sel.value }); toast('Đã đổi quyền.'); }
-        catch(e){ toast(String(e.message||e), 'danger'); }
-        finally{ loadUsersTable(); }
-      };
-    });
-    tbodyNow.querySelectorAll('.user-active').forEach(chk=>{
-      chk.onchange = async ()=>{
-        chk.disabled = true;
-        try{ await patchProfile(chk.dataset.userId, { is_active: chk.checked }); toast(chk.checked?'Đã mở lại tài khoản.':'Đã khoá tài khoản.'); }
-        catch(e){ toast(String(e.message||e), 'danger'); }
-        finally{ loadUsersTable(); }
-      };
-    });
-  }catch(e){
-    tbody.innerHTML = `<tr><td colspan="4" class="empty">Lỗi tải danh sách: ${esc(e.message||e)}</td></tr>`;
-  }
-}
-
-/* =========================================================================
    MÀN HÌNH: BẢNG LƯƠNG
    ========================================================================= */
 function renderPayroll(){
@@ -4238,6 +4464,7 @@ function renderPayroll(){
         ${lock
           ? `<button class="btn" data-act="unlock-period">Mở chốt kỳ</button>`
           : `<button class="btn" data-act="lock-period"${storageErrors.periodLocks?` title="${esc('Database chưa có bảng Chốt kỳ (period_locks) — '+DB_UPGRADE_HINT)}"`:''}>Chốt kỳ này</button>`}
+        <button class="btn" data-act="holiday-review">Phụ cấp ngày lễ</button>
         <button class="btn" data-act="export-csv">Xuất CSV</button>
         <button class="btn" data-act="export-bangcong" title="2 sheet: Bảng chi tiết (mọi lái xe chung 1 sheet) + Bảng tổng hợp — xếp cột ở Cấu hình › Mẫu bảng công">Xuất bảng công lái xe</button>
         <button class="btn primary" data-act="export-xlsx">Xuất Excel (.xlsx)</button>
@@ -4410,7 +4637,7 @@ function renderPayrollRow(r){
         }, hit && hit.trips)}
         ${renderPayrollSubrow(key, 'phucap', 'Phụ cấp', `${r.phuCapLines.length} khoản`, r.phuCap, ()=>`
           <table><thead><tr><th>Loại</th><th class="num">SL</th><th class="num">Đơn giá</th><th class="num">Thành tiền</th></tr></thead>
-          <tbody>${r.phuCapLines.length ? r.phuCapLines.map(l=>`<tr><td>${esc(l.name)}${l.capped?` <span class="badge neutral" title="Tổng phụ cấp này của lái xe trong kỳ đã chạm mức tối đa, phần vượt không cộng thêm">Tối đa ${fmtMoney(l.cap)}/tháng</span>`:''}</td>
+          <tbody>${r.phuCapLines.length ? r.phuCapLines.map(l=>`<tr><td>${esc(l.name)}${l.capped?` <span class="badge neutral" title="Tổng phụ cấp này của lái xe trong kỳ đã chạm mức tối đa, phần vượt không cộng thêm">Tối đa ${fmtMoney(l.cap)}/tháng</span>`:''}${l.days?`<br><span class="muted">${l.days.map(d=>`${fmtDate(d.date)}: ${fmtMoney(d.amount)}`).join(' · ')}</span>`:''}</td>
             <td class="num">${l.qty}</td><td class="num">${fmtMoney(l.rate)}</td><td class="num">${fmtMoney(l.amount)}</td></tr>`).join('')
             : '<tr><td colspan="4" class="muted">Không có</td></tr>'}</tbody></table>`, hit && hit.phucap)}
         ${renderPayrollSubrow(key, 'fuel', 'Thưởng/phạt nhiên liệu', 'Xe khoán dầu', r.thuong, ()=>`
@@ -4470,6 +4697,7 @@ function bindPayroll(){
   const collapseAll = document.querySelector('[data-act="collapse-all"]');
   if(collapseAll) collapseAll.onclick = ()=>{ expandedRows.clear(); render(); };
   document.querySelector('[data-act="export-csv"]').onclick = exportPayrollCsv;
+  document.querySelector('[data-act="holiday-review"]').onclick = ()=>openHolidayReview(appPeriod);
   document.querySelector('[data-act="export-xlsx"]').onclick = exportPayrollXlsx;
   const bangCongBtn = document.querySelector('[data-act="export-bangcong"]');
   if(bangCongBtn) bangCongBtn.onclick = exportBangCong;
@@ -4688,6 +4916,8 @@ const BC_BUILTIN_ITEMS = [
   {key:'b:pointDrop',     name:'Phụ cấp rớt điểm', hint:'Từ điểm giao thứ 2', def:'point'},
   {key:'b:longHaulSurge', name:'Phụ cấp đường dài (tăng cường ngoại tỉnh vượt km)', hint:'Khách Theo km', def:''},
   {key:'b:seniority',     name:'Phụ cấp thâm niên', hint:'Hồ sơ lái xe', def:'seniority'},
+  {key:'b:holiday',       name:'Phụ cấp ngày lễ', hint:'Đi làm ngày lễ, đã duyệt V', def:'base'},
+  {key:'b:holidayRest',   name:'Lương nghỉ lễ', hint:'Nghỉ ngày lễ, đã duyệt V', def:'base'},
   {key:'b:fuel',          name:'Thưởng/phạt nhiên liệu', hint:'Mục Nhiên liệu (xe khoán dầu)', def:'fuel'},
 ];
 function bcAllSlots(){ return BC_DAILY_SLOTS.concat(BC_MONTHLY_SLOTS); }
@@ -4805,7 +5035,7 @@ function bcSortTrips(trips){
 // (không phải Trả điểm/Nghỉ).
 function bcDayAnchor(trips, date, project){
   const sameDay = trips.filter(t=>t.date===date);
-  const pick = list => list.find(t=>!isOffTrip(t) && tripTypeOf(t)!=='point') || list.find(t=>!isOffTrip(t)) || list[0] || null;
+  const pick = list => list.find(t=>!isNoWorkTrip(t) && tripTypeOf(t)!=='point') || list.find(t=>!isNoWorkTrip(t)) || list[0] || null;
   if(project){ const p = sameDay.filter(t=>t.project===project); if(p.length) return pick(p); }
   return pick(sameDay);
 }
@@ -4849,6 +5079,9 @@ function bcLineEntries(line, key, trips){
       return { tripId: trip.id, amount: dropped * pointDropRateFor(veh ? veh.capacity : 0) };
     });
   }
+  if(key==='b:holiday' || key==='b:holidayRest'){
+    return (line.days||[]).map(d=>({ tripId: (bcDayAnchor(trips, d.date)||{}).id || null, amount: d.amount }));
+  }
   if(key==='b:longHaulSurge'){
     const fullDays = new Set(fullDayLongHaulDayTrips(trips).map(t=>t.date));
     return trips.filter(t=>!fullDays.has(t.date) && isLongHaulSurgeTrip(t)).map(t=>{
@@ -4862,7 +5095,9 @@ function bcLineEntries(line, key, trips){
   if(!at) return whole();
   if(at.unit==='perTripByKmCapacity') return trips.map(t=>({ tripId: t.id, amount: tripAllowanceByKmCapacity(at, t) }));
   if(!project) return whole();
-  const pTrips = allowanceTripsFor(at, project, trips);
+  // Ngày nghỉ lễ được tính công (calcPhuCap): ghi vào dòng Nghỉ của ngày đó, không có thì dòng đầu sheet
+  const pTrips = allowanceTripsFor(at, project, trips).concat((line.leave||[]).map(l=>({
+    id: l.tripId || (trips[0]||{}).id, date: l.date, project })));
   const rate = safeNum(line.rate);
   if(at.unit==='perTrip') return pTrips.map(t=>({ tripId: t.id, amount: rate }));
   if(at.unit==='perDay' || at.unit==='perProratedMonth'){
@@ -4920,6 +5155,7 @@ function bcTripInfo(t, driverName){
   let detail;
   if(type==='standby') detail = 'Trực';
   else if(type==='off') detail = 'Nghỉ';
+  else if(type==='overnight') detail = 'Lưu đêm';
   else if(method==='km' && !route) detail = (isFreeRouteProject(t.project) && t.route) ? t.route : (t.destination || t.route || od);
   else detail = t.route || od;
   return {
@@ -5365,7 +5601,7 @@ function tripFacetCodes(){
 // đúng dòng áp dụng — dòng không nhận khoản nào hiện "—". "cache" (object {}
 // tạo mới mỗi lần vẽ bảng) để chỉ tính 1 LẦN cho mỗi lái xe + kỳ.
 function tripFixedSalaryAmount(trip, cache){
-  if(isOffTrip(trip)) return null;
+  if(isNoWorkTrip(trip)) return null;
   const driver = driverByCode(trip.driverCode);
   if(!driver) return null;
   const period = getPeriod(trip.date);
@@ -5429,7 +5665,7 @@ function tripFixedSalaryAmount(trip, cache){
 // perProratedMonth — phần perTripByKmCapacity vốn đã riêng theo từng chuyến,
 // cộng thẳng không trùng.
 function tripMealAllowanceParts(trip, capCache){
-  if(isOffTrip(trip)) return { dayAmount:null, tripAmount:0, any:false };
+  if(isNoWorkTrip(trip)) return { dayAmount:null, tripAmount:0, any:false };
   const cache = capCache || {};
   let dayAmount = null, tripAmount = 0, any = false;
   state.allowanceTypes.forEach(at=>{
@@ -5725,7 +5961,7 @@ function tripCustomerLabel(t, fullRoute){
     // Không hiện thêm "(Trả điểm — không tính thêm)"/loại chuyến ở đây nữa —
     // cột "Loại" riêng (tripTypeBadge) đã hiện đúng loại chuyến này rồi, nhắc
     // lại ở đây chỉ dư thừa/rối mắt.
-    if(isZeroRevenueTrip(t)) return esc(t.project);
+    if(isNoLookupTrip(t)) return esc(t.project);
     if(t.route && findRoute(t.project, t.route)){
       const detail = fullRoute ? t.route : routeDisplayName(t.project, t.route);
       return `${customerDetailLabel(t.project, detail)} <span class="muted">(theo tuyến)</span>`;
@@ -5875,7 +6111,7 @@ function openTripModal(trip, prefill){
   function methodFieldsHtml(method, seed){
     // Trực/Nghỉ: không chạy chuyến nên không cần Tuyến/Số km/Khu vực.
     const seedType = tripTypeOf(seed||{});
-    if(seedType==='standby' || seedType==='off') return '';
+    if(seedType==='standby' || seedType==='off' || seedType==='overnight') return '';
     if(method==='km'){
       const cust = customerByCode($('m-project').value);
       const surge = isSurgeTrip(seed);
@@ -6029,6 +6265,10 @@ function openTripModal(trip, prefill){
       $('m-preview').innerHTML = `Trực — 0đ tiền chuyến. ${standbyNote} Lái xe có lương cứng: ngày này tính 1 ngày công.`;
       return;
     }
+    if(draft.tripType==='overnight'){
+      $('m-preview').innerHTML = `Lưu đêm — dòng này luôn <b>${fmtMoney(OVERNIGHT_AMOUNT)} đ</b> (cộng vào Lương chuyến), không phụ thuộc khách hàng/tuyến/km. Không cần chọn Tuyến đường/Số km, không tính phụ cấp rớt điểm.`;
+      return;
+    }
     if(draft.tripType==='point'){
       $('m-preview').innerHTML = 'Trả điểm — 1 điểm giao thêm của chuyến "Chuyến" chính cùng ngày/xe/khách hàng, luôn 0đ tiền chuyến (Lương chuyến đã tính ở chuyến chính), chỉ ghi riêng để hiện đủ trên Lịch lái xe — tự tính 1 điểm vào Phụ cấp rớt điểm bên dưới. Không cần chọn Tuyến đường/Khu vực/Số km.' + dropHtml;
       return;
@@ -6096,7 +6336,7 @@ function openTripModal(trip, prefill){
   $('m-project').onchange = ()=>onProjectChange();
   function syncTypeVisibility(){
     const type = $('m-triptype').value;
-    $('m-point-wrap').hidden = (type==='standby' || type==='off');
+    $('m-point-wrap').hidden = (type==='standby' || type==='off' || type==='overnight');
   }
   syncTypeVisibility();
   $('m-triptype').onchange = ()=>{ if($('m-error')) $('m-error').hidden = true; syncTypeVisibility(); refreshMethodFields(currentDraft()); refreshPreview(); };
@@ -6118,7 +6358,7 @@ function openTripModal(trip, prefill){
       surgeZone: method==='km' ? (draft.surgeZone || (isSurgeTrip(draft) ? 'inner' : '')) : '',
       loadingCount: 0,
       // Trực/Nghỉ: ô Số điểm giao bị ẩn (không chạy chuyến) — lưu 0.
-      pointCount: (draft.tripType==='standby' || draft.tripType==='off') ? 0 : draft.pointCount,
+      pointCount: (draft.tripType==='standby' || draft.tripType==='off' || draft.tripType==='overnight') ? 0 : draft.pointCount,
       origin: $('m-origin').value.trim(), destination: $('m-dest').value.trim(),
       tripType: draft.tripType,
     };
@@ -6135,7 +6375,7 @@ function openTripModal(trip, prefill){
     // Khách "Theo km": ô Số km có dấu * nhưng trước đây vẫn lưu được khi để
     // trống (chuyến bị thiếu giá). Bắt buộc với chuyến thường (trừ khi chạy
     // đúng 1 tuyến giá cố định) và chuyến tăng cường Ngoại tỉnh.
-    if(method==='km' && !isZeroRevenueTrip(draft) && (data.km===null || data.km===undefined)){
+    if(method==='km' && !isNoLookupTrip(draft) && (data.km===null || data.km===undefined)){
       const matchedRoute = data.route && findRoute(data.project, data.route);
       if(!isSurgeTrip(draft) && !matchedRoute){ modalError('Khách hàng này tính theo km — cần nhập Số km.'); return; }
       if(isSurgeTrip(draft) && data.surgeZone==='outer'){ modalError('Chuyến tăng cường Ngoại tỉnh cần nhập Số km.'); return; }
@@ -6143,14 +6383,11 @@ function openTripModal(trip, prefill){
     // Trả hàng/Trực luôn 0đ (xem tripUnitPrice) nên không bắt buộc chọn Tuyến
     // đường/Khu vực như chuyến thường — chỉ cần ngày/lái xe/xe/khách hàng
     // để tính đúng ngày công cho Lương cố định.
-    if(!isZeroRevenueTrip(draft) && (method==='route'||method==='tripPlusExtras') && !data.route){
+    if(!isNoLookupTrip(draft) && (method==='route'||method==='tripPlusExtras') && !data.route){
       modalError('Khách hàng này tính lương theo tuyến — cần chọn Tuyến đường.');
       return;
     }
-    // Nhập trùng: đã có chuyến giống hệt (cùng ngày, lái xe, xe, khách, tuyến,
-    // loại, số km) — hỏi lại, vì có thể đúng là chạy 2 lượt cùng tuyến.
-    const dup = findDuplicateTrip(data, trip ? trip.id : null);
-    if(dup && !confirm(`Đã có chuyến ${dup.tripCode||''} giống hệt (cùng ngày ${fmtDate(dup.date)}, lái xe, xe, khách hàng, tuyến, loại chuyến). Vẫn lưu thêm chuyến này?`)) return;
+    // (Đã bỏ hộp hỏi "Đã có chuyến giống hệt" khi lưu tay — yêu cầu 09/12/2026; nhập Excel cũng không chặn dòng trùng nữa, tự đặt mã chuyến mới.)
     if(trip) await updateDoc('trips', trip.id, data); else await addDoc('trips', data);
     lastEnteredTripDate = data.date;
     if(keepGoing){
@@ -6192,6 +6429,7 @@ function parseTripType(raw){
   if(s==='trả hàng' || s==='tra hang') return 'return';
   if(s==='trực' || s==='truc') return 'standby';
   if(s==='trả điểm' || s==='tra diem') return 'point';
+  if(s==='lưu đêm' || s==='luu dem') return 'overnight';
   if(s==='nghỉ' || s==='nghi') return 'off';
   if(s==='tăng cường' || s==='tang cuong' || sheetYes(raw)) return 'surge';
   // Gõ sai/không nhận ra (VD "Trưc", "Tang ca") — trước đây tự hiểu là
@@ -6284,7 +6522,7 @@ function validateTripImportRow(row, usedCodes, seenKeys){
   const parsedType = parseTripType(tripTypeRaw);
   if(parsedType===undefined) err(TRIP_TYPE_HEADER, `Loại chuyến "${String(tripTypeRaw).trim()}" không hợp lệ — chỉ nhận: ${TRIP_TYPES.map(t=>t.l).join(', ')}.`);
   if(date && isPeriodLocked(getPeriod(date))) err('Ngày', lockedPeriodMsg(getPeriod(date)));
-  const zeroRevenue = ZERO_REVENUE_TRIP_TYPES.includes(parsedType);
+  const zeroRevenue = NO_LOOKUP_TRIP_TYPES.includes(parsedType);
   let method = null, cust = null, needRoute = false, matchedKmRoute = null;
   if(project && customerByCode(project)){
     cust = customerByCode(project);
@@ -6328,18 +6566,8 @@ function validateTripImportRow(row, usedCodes, seenKeys){
   }
   let code = String(row['Mã chuyến']||'').trim();
   if(code && usedCodes.has(code)) err('Mã chuyến', `Mã chuyến "${code}" đã tồn tại — sửa lại hoặc xoá trống để tự đặt mã khác.`);
-  // Nhập lại cùng 1 file (hoặc 2 dòng giống hệt) — trước đây tự đặt mã mới
-  // nên chuyến bị nhân đôi, lương nhân đôi. Chuyến đúng là chạy thêm 1 lượt
-  // giống hệt thì điền Mã chuyến riêng cho dòng đó để nhập.
-  if(!code && date && driverCode && plate && project && parsedType && parsedType!=='point'){
-    const probe = { date, driverCode, plate, project, route: (needRoute || method==='km') ? routeName : '', tripType: parsedType,
-      km: method==='km' ? (kmEmpty ? null : safeNum(kmRaw)) : null };
-    const key = tripDupKey(probe);
-    const existing = findDuplicateTrip(probe, null);
-    if(existing) err('Mã chuyến', `Trùng với chuyến ${existing.tripCode||''} đã có (cùng ngày, lái xe, xe, khách, tuyến, loại). Nếu đúng là chạy thêm 1 lượt, điền Mã chuyến riêng cho dòng này.`);
-    else if(seenKeys && seenKeys.has(key)) err('Mã chuyến', 'Trùng với 1 dòng phía trên trong file (cùng ngày, lái xe, xe, khách, tuyến, loại). Nếu đúng là 2 lượt, điền Mã chuyến riêng cho dòng này.');
-    if(!errors.length && seenKeys) seenKeys.add(key);
-  }
+  // Dòng trùng chuyến đã có (hoặc trùng dòng khác trong file) KHÔNG còn báo lỗi — để trống Mã chuyến thì
+  // tự đặt mã mới bên dưới (mintTripCode), yêu cầu 09/12/2026.
   if(errors.length) return { errors, data:null };
   if(code) usedCodes.add(code); else code = mintTripCode(date, usedCodes);
   const km = row['Số km'];
@@ -6350,7 +6578,7 @@ function validateTripImportRow(row, usedCodes, seenKeys){
     km: method==='km' ? ((km===''||km===undefined) ? null : safeNum(km)) : null,
     surgeZone,
     loadingCount: 0,
-    pointCount: (parsedType==='standby' || parsedType==='off') ? 0 : safeNum(row['Số điểm giao']),
+    pointCount: (parsedType==='standby' || parsedType==='off' || parsedType==='overnight') ? 0 : safeNum(row['Số điểm giao']),
     origin: String(row['Điểm đi']||'').trim() || (parts?parts.origin:''),
     destination: String(row['Điểm đến']||'').trim() || (parts?parts.destination:''),
     tripType: parsedType,
@@ -6516,7 +6744,8 @@ function bindTrips(){
     }
     const selectAll = $('trip-select-all');
     if(selectAll){
-      const boxes = [...document.querySelectorAll('.trip-select')];
+      // Chỉ xét các dòng ĐANG HIỆN (bỏ dòng thuộc trang khác) — khớp với việc ô này chỉ tick trang đang xem.
+      const boxes = [...document.querySelectorAll('tbody tr:not(.pg-hide) .trip-select')];
       selectAll.checked = boxes.length>0 && boxes.every(b=>b.checked);
     }
   }
@@ -6660,7 +6889,7 @@ const usageKey = (c, period) => `${c.targetType}|${c.targetId}|${c.allowanceType
 // chấm công + usageDraft như trước.
 function allowanceLinesForDriver(driverCode, period){
   const trips = state.trips.filter(t=>t.driverCode===driverCode && getPeriod(t.date)===period && t.status!==TRIP_CANCELLED);
-  const projectsRun = distinct(trips.filter(t=>!isOffTrip(t)).map(t=>t.project));
+  const projectsRun = distinct(trips.filter(t=>!isNoWorkTrip(t)).map(t=>t.project));
   const lines = [];
   state.allowanceTypes.filter(t=>t.unit==='perDay' || unitNeedsManualUsage(t.unit)).forEach(type=>{
     const c = { targetType:'driver', targetId:driverCode, allowanceTypeId:type.id };
@@ -8920,7 +9149,42 @@ function renderAllowanceProjectRow(project, allTypes, q, custMatched){
   return out.join('');
 }
 
+// Cách xem ngược lại: một dòng LOẠI PHỤ CẤP, sổ xuống các khách hàng đang có đơn giá của loại đó. Tìm kiếm:
+// khớp tên phụ cấp thì hiện đủ mọi khách; chỉ khớp mã/tên khách thì chỉ hiện (các) khách đó và tự xổ sẵn.
+function allowanceCustomersOfType(t){ return Object.keys(t.rates||{}).filter(p=>t.rates[p]!=null).sort(); }
+function allowanceCustomerMatches(project, q){
+  const cust = customerByCode(project);
+  return String(project).toLowerCase().includes(q) || !!(cust && String(cust.name).toLowerCase().includes(q));
+}
+function renderAllowanceTypeRow(t, q){
+  const key = 'type:'+t.id;
+  const all = allowanceCustomersOfType(t);
+  const nameMatched = !!q && String(t.name).toLowerCase().includes(q);
+  const shown = (q && !nameMatched) ? all.filter(p=>allowanceCustomerMatches(p, q)) : all;
+  const open = q ? true : expandedRows.has(key);
+  const out = [`<tr>
+    <td><button class="linkbtn" data-toggle="${esc(key)}" title="Xem khách hàng áp dụng phụ cấp này">${open?'▾':'▸'}</button></td>
+    <td><b>${esc(t.name)}</b></td>
+    <td>${esc(unitLabel(t.unit))}${allowanceCapOf(t)?` <span class="muted">· tối đa ${fmtMoney(allowanceCapOf(t))}/tháng</span>`:''}</td>
+    <td class="num">${all.length}</td>
+    <td><button class="btn sm" data-edittype="${t.id}">Sửa</button> <button class="btn sm" data-duptype="${t.id}" title="Tạo loại phụ cấp mới y hệt loại này (VD cho khách hàng khác)">Nhân bản</button> <button class="btn sm danger" data-deltype="${t.id}">Xoá</button></td>
+  </tr>`];
+  if(open){
+    out.push(`<tr class="expand-row"><td></td><td colspan="4">
+      <table><thead><tr><th>Khách hàng</th><th class="num">Đơn giá</th><th>Lái xe áp dụng</th></tr></thead>
+      <tbody>${shown.length ? shown.map(p=>{
+        const cust = customerByCode(p), entry = t.rates[p], drivers = allowanceDriversFor(t, p);
+        return `<tr><td><b>${esc(p)}</b>${cust?` — ${esc(cust.name)}`:''}</td>
+          <td class="num">${typeof entry==='object' ? allowanceRateSummaryForProject(t, p) : fmtMoney(entry)+' đ'}</td>
+          <td class="muted">${drivers ? `${drivers.length} lái xe được chọn` : 'Tất cả'}</td></tr>`;
+      }).join('') : '<tr><td colspan="3" class="empty">Chưa nhập đơn giá cho khách hàng nào — bấm Sửa để thêm.</td></tr>'}
+      </tbody></table>
+    </td></tr>`);
+  }
+  return out.join('');
+}
 function renderAllowanceConfig(){
+  const view = filters.allowance.view;
   const allTypes = [...state.allowanceTypes].sort((a,b)=> String(a.name).localeCompare(String(b.name)));
   const projectSet = new Set();
   allTypes.forEach(t=>Object.keys(t.rates||{}).forEach(p=>projectSet.add(p)));
@@ -8939,20 +9203,28 @@ function renderAllowanceConfig(){
       return allTypes.some(t=> t.rates && t.rates[p]!=null && String(t.name).toLowerCase().includes(q));
     });
   }
-  const orphanTypes = allTypes.filter(t=>!Object.keys(t.rates||{}).length);
+  const orphanTypes = view==='type' ? [] : allTypes.filter(t=>!Object.keys(t.rates||{}).length);
+  const types = !q ? allTypes : allTypes.filter(t=>String(t.name).toLowerCase().includes(q)
+    || allowanceCustomersOfType(t).some(p=>allowanceCustomerMatches(p, q)));
+  const viewBtn = (v, label)=>`<button type="button" class="btn sm${view===v?' primary':''}" data-alview="${v}" aria-pressed="${view===v}">${label}</button>`;
   return `
     <div class="pagehead">
       <div><h1>Phụ cấp</h1><p>Quản lý các loại phụ cấp và đơn giá theo từng khách hàng.</p></div>
       <div class="actions"><button class="btn primary" data-act="add-type">+ Thêm loại</button></div>
     </div>
+    <div class="ov-tabs">${viewBtn('customer','Theo khách hàng')}${viewBtn('type','Theo phụ cấp')}</div>
     <div class="filterbar">
       <div class="field grow"><input type="text" id="f-q" placeholder="Tìm theo tên phụ cấp hoặc mã/tên khách hàng…" value="${esc(filters.allowance.q)}"></div>
     </div>
-    <div class="tablewrap"><table>
+    ${view==='type' ? `<div class="tablewrap"><table>
+      <thead><tr><th></th><th>Tên phụ cấp</th><th>Đơn vị tính</th><th class="num">Số khách áp dụng</th><th></th></tr></thead>
+      <tbody>${types.length ? types.map(t=>renderAllowanceTypeRow(t, q)).join('')
+        : `<tr><td colspan="5" class="empty">${q?'Không tìm thấy phụ cấp hoặc khách hàng phù hợp.':'Chưa có loại phụ cấp nào — bấm "+ Thêm loại" để tạo.'}</td></tr>`}
+      </tbody></table></div>` : `<div class="tablewrap"><table>
       <thead><tr><th></th><th>Khách hàng</th><th class="num">Số loại phụ cấp</th></tr></thead>
       <tbody>${projects.length ? projects.map(p=>renderAllowanceProjectRow(p, allTypes, q, custMatch[p])).join('')
         : `<tr><td colspan="3" class="empty">${q?'Không tìm thấy phụ cấp hoặc khách hàng phù hợp.':'Chưa có khách hàng nào được cấu hình phụ cấp — bấm "+ Thêm loại" để tạo. Gợi ý: Ăn ca, Lưu trú, Bốc xếp, Chờ hàng, Tăng ca, Ca đêm, Tiền ăn, Phụ cấp điện thoại…'}</td></tr>`}
-      </tbody></table></div>
+      </tbody></table></div>`}
 
     ${orphanTypes.length ? `
     <div class="panel">
@@ -9087,7 +9359,7 @@ function openTypeModal(rec, copyFrom){
 
   function extraFieldsHtml(unit){
     if(unit==='perPeriodMinDays') return `<div class="modal-field"><label for="m-mindays">Số ngày công tối thiểu (vượt qua mới nhận trọn)</label><input type="number" min="0" step="1" id="m-mindays" value="${t.minDays!=null?t.minDays:15}"></div>
-      <div class="modal-field full checkrow"><input type="checkbox" id="m-onceonly"${t.onceOnly?' checked':''}><label for="m-onceonly">Chỉ tính 1 lần/kỳ dù lái xe chạy nhiều dự án đều đủ điều kiện (VD Phụ cấp điện thoại — lái xe chỉ có 1 số điện thoại, không nhân theo số dự án)</label></div>`;
+      <div class="modal-field full checkrow"><input type="checkbox" id="m-onceonly"${t.onceOnly?' checked':''}><label for="m-onceonly">Chỉ tính 1 lần/kỳ, cộng ngày công của mọi dự án để xét điều kiện (VD Phụ cấp điện thoại — lái xe chỉ có 1 số điện thoại, không nhân theo số dự án)</label></div>`;
     if(unit==='perProratedMonth') return `<div class="modal-field"><label for="m-stddays">Số ngày công chuẩn/tháng</label><input type="number" min="1" step="1" id="m-stddays" value="${t.standardDays!=null?t.standardDays:26}"></div>`;
     if(unit==='perDay') return `<div class="modal-field full"><label for="m-maxamount">Mức tối đa mỗi lái xe / tháng (đ)</label>${moneyInputHtml('m-maxamount', t.maxAmount, allowanceCapDbReady()?'placeholder="Để trống = không giới hạn"':'disabled')}
       <div class="hint">${allowanceCapDbReady()
@@ -9327,6 +9599,9 @@ function openTypeModal(rec, copyFrom){
 function bindAllowanceConfig(){
   document.getElementById('f-q').oninput = e=>{ filters.allowance.q = e.target.value; render(); };
   document.querySelector('[data-act="add-type"]').onclick = ()=>openTypeModal(null);
+  document.querySelectorAll('[data-alview]').forEach(b=>{
+    b.onclick = ()=>{ filters.allowance.view = b.dataset.alview; render(); };
+  });
   document.querySelectorAll('[data-toggle]').forEach(b=>{
     b.onclick = ()=>{ const k=b.dataset.toggle; expandedRows.has(k)?expandedRows.delete(k):expandedRows.add(k); render(); };
   });
@@ -9385,12 +9660,12 @@ function renderGuide(){
         ${rule('Thực nhận', 'Lương cố định + Lương chuyến (gồm Tăng cường) + Phụ cấp + Thưởng/phạt nhiên liệu − Khấu trừ, làm tròn đến đồng.')}
         ${rule('Kỳ lương', 'Tháng dương lịch, mùng 1 → ngày cuối tháng. Chuyến và khấu trừ thuộc kỳ theo ngày ghi trên đó.')}
         ${rule('Lương cứng', `Đặt ở khách cách tính <b>Lương cứng</b>, mức tháng theo loại xe (đến 1,9 / 5 / 8 / 15 tấn). Mỗi ngày lái xe chạy khách đó (trừ Nghỉ) được mức của xe chạy ngày đó / số ngày công chuẩn của khách (mặc định ${FIXED_SALARY_STANDARD_DAYS}), tối đa đúng số ngày đó. Cộng vào Lương cố định.`)}
-        ${rule('Lương chuyến', 'Theo cách tính của khách hàng: <b>Theo tuyến cố định</b> — đơn giá tuyến (chuyến Tăng cường dùng đơn giá tăng cường nếu có); <b>Theo km</b> — bậc thang km × tải trọng xe đúng Khu vực; <b>Lương cứng</b> — 0đ. Loại Trả hàng, Trực, Trả điểm, Nghỉ luôn 0đ tiền chuyến.')}
+        ${rule('Lương chuyến', 'Theo cách tính của khách hàng: <b>Theo tuyến cố định</b> — đơn giá tuyến (chuyến Tăng cường dùng đơn giá tăng cường nếu có); <b>Theo km</b> — bậc thang km × tải trọng xe đúng Khu vực; <b>Lương cứng</b> — 0đ. Loại Trả hàng, Trực, Trả điểm, Nghỉ luôn 0đ tiền chuyến. Loại <b>Lưu đêm</b> luôn '+fmtMoney(OVERNIGHT_AMOUNT)+'đ/dòng, không phụ thuộc khách hàng/tuyến/km.')}
         ${rule('Tăng cường (khách Theo km)', 'Nội thành: mức cố định. Ngoại tỉnh trong ngưỡng km: mức cố định; vượt ngưỡng: tra bậc thang km × tải trọng của khối Ngoại tỉnh.')}
         ${rule('Phụ cấp đường dài (khách Theo km)', `Mức tháng theo tải trọng xe / số ngày công chuẩn của khách (mặc định ${LONG_HAUL_STANDARD_DAYS}), cộng ở 2 trường hợp: (1) mỗi chuyến tăng cường Ngoại tỉnh vượt ngưỡng km → cộng vào Phụ cấp; (2) khách bật ô "theo ngày chạy trọn" (mặc định NTF): mỗi ngày mọi dòng của lái xe (trừ Nghỉ, kể cả Trực/Trả hàng/Trả điểm) đều ghi khách đó → cộng vào Lương cố định, ngày đó không cộng thêm (1).`)}
         ${rule('Lương trực (khách Theo tuyến cố định)', `Mức tháng theo tải trọng xe / số ngày công chuẩn của khách (mặc định ${LONG_HAUL_STANDARD_DAYS}) cho mỗi ngày lái xe có dòng Loại Trực ghi khách đó. Cộng vào Lương cố định, không phụ thuộc khách có lương cứng hay không.`)}
         ${rule('Phụ cấp rớt điểm', 'Mọi khách hàng. Điểm giao đầu tiên không tính, từ điểm thứ 2: xe đến 1,9 tấn 20.000đ/điểm; đến 5 tấn 30.000đ/điểm; trên 5 tấn 50.000đ/điểm. Ghi bằng ô "Số điểm giao" trên chuyến chính HOẶC mỗi điểm thêm 1 dòng Trả điểm — gộp theo ngày + khách hàng, ghi cả 2 cách thì lấy số lớn hơn, không cộng trùng.')}
-        ${rule('Phụ cấp khác', 'Đơn giá riêng theo từng khách hàng ở Cấu hình › Phụ cấp, tính theo khách hàng lái xe thực chạy trong kỳ (khách để trống = không áp dụng). Cố định theo kỳ: 1 lần cho mỗi khách có chạy. Theo chuyến: số dòng chuyến (trừ Nghỉ). Theo ngày công: số ngày có chuyến (có nhập "Mức tối đa / tháng" thì tổng của 1 lái xe không vượt mức đó, cộng lần lượt theo ngày tới khi đủ). Vượt số ngày tối thiểu: hơn N ngày thì nhận trọn. Theo tỷ lệ ngày công: mức × số ngày / ngày chuẩn, tối đa 100%. Theo tải trọng xe: theo xe đang gán cho lái xe. Theo lần phát sinh: nhập ở Chấm công phụ cấp.')}
+        ${rule('Phụ cấp khác', 'Đơn giá riêng theo từng khách hàng ở Cấu hình › Phụ cấp, tính theo khách hàng lái xe thực chạy trong kỳ (khách để trống = không áp dụng). Cố định theo kỳ: 1 lần cho mỗi khách có chạy. Theo chuyến: số dòng chuyến (trừ Nghỉ). Theo ngày công: số ngày có chuyến (có nhập "Mức tối đa / tháng" thì tổng của 1 lái xe không vượt mức đó, cộng lần lượt theo ngày tới khi đủ). Vượt số ngày tối thiểu: hơn N ngày thì nhận trọn (loại chỉ nhận 1 lần thì cộng ngày công của mọi khách). Theo tỷ lệ ngày công: mức × số ngày / ngày chuẩn, tối đa 100%. Theo tải trọng xe: theo xe đang gán cho lái xe. Theo lần phát sinh: nhập ở Chấm công phụ cấp.')}
         ${rule('Mốc tải trọng', '"X tấn" nghĩa là xe <b>đến</b> X tấn. Bậc thang km và phụ cấp theo tải trọng: dùng mốc nhỏ nhất ≥ tải trọng xe (VD mốc 1,9/5/8, xe 3,5T dùng mốc 5T); xe nặng hơn mốc cao nhất hoặc chưa nhập tải trọng → báo thiếu giá. Rớt điểm, Lương trực, Phụ cấp đường dài: xe nặng hơn mốc cao nhất dùng mốc cao nhất.')}
         ${rule('Nhiên liệu (xe Khoán dầu)', 'Thưởng/phạt = (Tổng km × Định mức / 100 − Dầu thực tế) × Đơn giá dầu của kỳ. Dầu thực tế = Tồn đầu + Đổ trong kỳ − Tồn cuối. Âm là chạy vượt định mức, trừ vào lương của lái xe đang gán xe đó. Xe Không khoán không thưởng/phạt.')}
         ${rule('Chốt kỳ', 'Bảng lương kỳ đã chốt được giữ nguyên như lúc chốt, sửa cấu hình (giá tuyến, xe, phụ cấp) sau đó không làm đổi. Chuyến, khấu trừ, nhiên liệu, chấm công của kỳ đó bị khoá đến khi Mở chốt (tài khoản admin).')}
@@ -9417,7 +9692,7 @@ function renderGuide(){
         <li><b>Lịch lái xe</b>: chọn Loại chuyến trước — các ô bên dưới tự đổi theo loại và theo cách tính của khách hàng. Chọn lái xe thì xe tự điền. Ngày mặc định lấy theo kỳ đang xem. Dùng <b>Lưu &amp; thêm tiếp</b> để nhập nhanh nhiều chuyến.
           <ul>
             <li><b>Chuyến</b>: chuyến thường. <b>Tăng cường</b>: chạy ngoài dự án thường ngày, dùng đơn giá tăng cường.</li>
-            <li><b>Trả hàng</b>: hôm sau đi trả nốt hàng của chuyến hôm trước (tiền đã tính ở chuyến gốc). <b>Trả điểm</b>: 1 điểm giao thêm của chuyến chính cùng ngày/xe/khách.</li>
+            <li><b>Trả hàng</b>: hôm sau đi trả nốt hàng của chuyến hôm trước (tiền đã tính ở chuyến gốc). <b>Trả điểm</b>: 1 điểm giao thêm của chuyến chính cùng ngày/xe/khách. <b>Lưu đêm</b>: lái xe ngủ lại qua đêm — mỗi dòng tính cố định ${fmtMoney(OVERNIGHT_AMOUNT)}đ vào Lương chuyến.</li>
             <li><b>Trực</b>: lái xe trực, không chạy chuyến — có Lương trực nếu khách hàng có cấu hình. <b>Nghỉ</b>: xe không hoạt động, không tính ngày công, không tính khoản nào.</li>
           </ul></li>
         <li><b>Khấu trừ</b>: nhập khi phát sinh, kỳ lương tự suy ra từ ngày phát sinh.</li>
@@ -9446,17 +9721,10 @@ function renderGuide(){
         <li><b>Tăng cường trùng điểm</b> (khi khách có nhập mức này, xét mọi kỳ chưa chốt — đang xem kỳ nào thì hiện chuyến kỳ đó): cùng lái xe, cùng ngày, Điểm đến của chuyến tăng cường Ngoại tỉnh trong ngưỡng km trùng Điểm đi/đến chuyến của dự án khác thì chuông báo "chờ duyệt". Bấm <b>Xử lý</b>: <b>V</b> = tính mức trùng điểm, <b>X</b> = giữ mức thường; chưa duyệt vẫn tính mức thường. Đổi ngày, lái xe, Điểm đến hoặc xoá chuyến đối chiếu thì phải duyệt lại. Muốn đổi ý: bấm chuông › <b>Chỉnh sửa</b> (còn dùng được đến khi chốt kỳ).</li>
         <li>Chạy đúng tuyến giá cố định (VD "Trung chuyển kho Nutifood" ở Lương theo tuyến): chọn Tuyến đường đó, lấy giá tuyến, không cần Số km.</li>
         <li><b>Ngày chạy trọn NTF</b>: mọi dòng trong ngày (trừ Nghỉ) đều ghi NTF thì cộng Phụ cấp đường dài theo tải trọng / số ngày công chuẩn của NTF vào Lương cố định. Ngày có xen khách khác thì không tính khoản này; từng chuyến vẫn tính theo giá của khách hàng đó.</li>
-        <li><b>Phụ cấp ăn Nutifood</b> (nếu đã cấu hình): tính theo từng chuyến loại Chuyến (km × tải trọng), không tính Tăng cường/Trả hàng/Trực/Trả điểm/Nghỉ và chuyến chạy tuyến giá cố định.</li>
+        <li><b>Phụ cấp ăn Nutifood</b> (nếu đã cấu hình): tính theo từng chuyến loại Chuyến (km × tải trọng), không tính Tăng cường/Trả hàng/Trực/Trả điểm/Lưu đêm/Nghỉ và chuyến chạy tuyến giá cố định.</li>
       </ul>
     </details>
 
-    ${MERGED_DB && SUPABASE_ENABLED && storageMode !== 'cloud' && storageMode !== 'fallback' && Auth.isAdmin() ? `
-    <div class="panel">
-      <h3>Gộp kho: chuyển dữ liệu lương từ kho cũ</h3>
-      <p class="muted" style="margin:0 0 10px;">Chép toàn bộ dữ liệu lương (lái xe, xe, khách hàng, bảng giá, chuyến, phụ cấp, nhiên liệu, khấu trừ, kỳ đã chốt…) từ kho lương cũ sang kho chung. Kho cũ chỉ đọc, không bị thay đổi. Bấm lại được nhiều lần — mỗi lần lấy bản mới nhất của kho cũ.</p>
-      <div class="actions"><button class="btn primary" id="move-data">Chuyển dữ liệu lương sang kho chung</button></div>
-      <div class="hint" id="move-data-log" style="margin-top:10px;"></div>
-    </div>` : ''}
     <div class="panel">
       <h3>Sao lưu dữ liệu</h3>
       <p class="muted" style="margin:0 0 10px;">${esc(backupNote)}</p>
@@ -9473,145 +9741,7 @@ function renderGuide(){
     </div>`;
 }
 
-/* =========================================================================
-   GỘP KHO: chép toàn bộ dữ liệu lương từ KHO CŨ sang KHO CHUNG (chạy ở chế
-   độ kho chung, tài khoản Admin). Kho cũ CHỈ ĐỌC — không sửa/xoá gì ở đó.
-   Đọc kho cũ bằng phiên đăng nhập kho cũ còn lưu trên trình duyệt này (khoá
-   OLD_AUTH_SESSION_KEY) nên không phải nhập lại mật khẩu ở đây. Chạy lại
-   được nhiều lần: mỗi lần thay toàn bộ dữ liệu lương ở kho chung bằng bản
-   mới nhất của kho cũ — nhưng TỪ CHỐI nếu kho chung đã có dữ liệu mới hơn
-   kho cũ (đã chuyển hẳn sang kho chung rồi mà bấm nhầm).
-   ========================================================================= */
-const MOVE_OLD_TABLE = { ...SUPA_TABLE, customers:'customers' };
-async function movePayrollData(log, confirmReplace){
-  let old = null;
-  try{ old = JSON.parse(localStorage.getItem(OLD_AUTH_SESSION_KEY)); }catch(e){}
-  const noOld = ()=>{ const e = new Error('NO_OLD_SESSION'); e.code = 'NO_OLD_SESSION'; return e; };
-  if(!old || !old.access_token) throw noOld();
-  async function oldRefresh(){
-    let res;
-    try{
-      res = await fetch(`${SUPA_OLD.url}/auth/v1/token?grant_type=refresh_token`, {
-        method:'POST', headers:{ apikey:SUPA_OLD.key, 'Content-Type':'application/json' },
-        body: JSON.stringify({ refresh_token: old.refresh_token }),
-      });
-    }catch(e){ throw new Error('Không kết nối được kho cũ (mạng chậm hoặc bị ngắt) — thử lại sau.'); }
-    if(!res.ok) throw noOld();
-    const j = await res.json();
-    old = { access_token:j.access_token, refresh_token:j.refresh_token,
-      expires_at: Math.floor(Date.now()/1000) + j.expires_in, user:{ id:j.user.id, email:j.user.email } };
-    try{ localStorage.setItem(OLD_AUTH_SESSION_KEY, JSON.stringify(old)); }catch(e){}
-  }
-  if(!old.expires_at || old.expires_at*1000 - Date.now() < 120000) await oldRefresh();
-  async function oldGet(path){
-    const go = ()=>fetch(`${SUPA_OLD.url}/rest/v1/${path}`, { headers:{ apikey:SUPA_OLD.key, Authorization:'Bearer '+old.access_token } });
-    let res = await go();
-    if(res.status === 401){ await oldRefresh(); res = await go(); }
-    if(!res.ok) throw new Error(`Đọc kho cũ lỗi (${path.split('?')[0]}): ${res.status} ${await res.text().catch(()=>'')}`);
-    return res.json();
-  }
-  const newHeaders = extra => ({ apikey:SUPABASE_ANON_KEY, Authorization:'Bearer '+Auth.accessToken(), 'Content-Type':'application/json', ...extra });
-  async function newCall(method, path, body, prefer){
-    const res = await Auth.withAuthRetry(()=>fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
-      method, headers: newHeaders(prefer ? { Prefer: prefer } : {}), body: body===undefined ? undefined : JSON.stringify(body),
-    }));
-    if(!res.ok){
-      const text = await res.text().catch(()=> '');
-      if(/PGRST20[45]|42P01|schema cache|does not exist/i.test(text)) throw new Error('Kho chung chưa có bảng lương — cần chạy file gop_kho_1_tao_bang_luong.sql trong Supabase của Vận đơn trước.');
-      if(res.status === 401 || res.status === 403 || /42501/.test(text)) throw new Error('Tài khoản này không đủ quyền ghi dữ liệu lương ở kho chung — phải đăng nhập bằng tài khoản Admin.');
-      throw new Error(`Ghi kho chung lỗi (${path.split('?')[0]}): ${res.status} ${text}`);
-    }
-    return method === 'GET' ? res.json() : null;
-  }
-
-  // 1. Đọc hết kho cũ
-  const data = {};
-  for(const key of SUPA_INSERT_ORDER){
-    const table = MOVE_OLD_TABLE[key], pk = SUPA_PK[key] || 'id';
-    log(`Đang đọc kho cũ: ${table}…`);
-    let all = [], offset = 0;
-    while(true){
-      const page = await oldGet(`${table}?select=*&order=${pk}.asc&limit=1000&offset=${offset}`);
-      all = all.concat(page);
-      if(page.length < 1000) break;
-      offset += 1000;
-    }
-    data[key] = all;
-  }
-  const oldTotal = SUPA_INSERT_ORDER.reduce((n,k)=>n+data[k].length, 0);
-  if(!oldTotal) throw new Error('Kho cũ không có dữ liệu nào để chuyển.');
-
-  // 2. Kho chung đang có gì?
-  log('Đang kiểm tra kho chung…');
-  let newHasData = false;
-  for(const key of SUPA_INSERT_ORDER){
-    const pk = SUPA_PK[key] || 'id';
-    const rows = await newCall('GET', `${SUPA_TABLE[key]}?select=${pk}&limit=1`);
-    if(rows.length){ newHasData = true; break; }
-  }
-  if(newHasData){
-    const maxOld = data.trips.reduce((m,r)=> r.date > m ? r.date : m, '');
-    const newest = await newCall('GET', `${SUPA_TABLE.trips}?select=date&order=date.desc&limit=1`);
-    const oldPeriods = new Set(data.periodLocks.map(r=>String(r.period).trim()));
-    const newLocks = await newCall('GET', `${SUPA_TABLE.periodLocks}?select=period`);
-    const extraLock = newLocks.find(r=>!oldPeriods.has(String(r.period).trim()));
-    if((newest[0] && String(newest[0].date) > maxOld) || extraLock){
-      throw new Error('Kho chung đang có dữ liệu lương MỚI HƠN kho cũ (đã nhập chuyến/chốt kỳ ở kho chung). Không chép đè để tránh mất dữ liệu.');
-    }
-    if(!(await confirmReplace())) return null;
-    for(const key of [...SUPA_INSERT_ORDER].reverse()){
-      const pk = SUPA_PK[key] || 'id';
-      log(`Đang dọn bản chép cũ ở kho chung: ${SUPA_TABLE[key]}…`);
-      await newCall('DELETE', `${SUPA_TABLE[key]}?${pk}=not.is.null`);
-    }
-  }
-
-  // 3. Chép sang kho chung (đúng thứ tự phụ thuộc giữa các bảng)
-  const counts = {};
-  for(const key of SUPA_INSERT_ORDER){
-    const cols = SUPA_COLUMNS[key], defaults = SUPA_NOT_NULL_DEFAULTS[key] || {};
-    const rows = data[key].map(r=>{
-      const o = {};
-      cols.forEach(c=>{ const v = (r[c]===undefined || r[c]===null) && defaults[c]!==undefined ? defaults[c] : r[c]; o[c] = v===undefined ? null : v; });
-      return o;
-    });
-    for(let i=0; i<rows.length; i+=200){
-      log(`Đang chép ${SUPA_TABLE[key]}: ${Math.min(i+200, rows.length)}/${rows.length}…`);
-      await newCall('POST', SUPA_TABLE[key], rows.slice(i, i+200), 'return=minimal');
-    }
-    counts[key] = rows.length;
-  }
-  return counts;
-}
-const MOVE_LABEL = { customers:'Khách hàng', vehicles:'Xe', drivers:'Lái xe', routes:'Lương theo tuyến', allowanceTypes:'Loại phụ cấp',
-  allowanceConfigs:'Cấu hình phụ cấp', allowanceUsage:'Chấm công phụ cấp', trips:'Chuyến', deductions:'Khấu trừ', fuelLogs:'Nhiên liệu',
-  fuelPrices:'Giá dầu', periodLocks:'Kỳ đã chốt', exportSettings:'Mẫu bảng công' };
-function bindMoveData(){
-  const btn = document.getElementById('move-data');
-  if(!btn) return;
-  const out = document.getElementById('move-data-log');
-  btn.onclick = async ()=>{
-    if(!confirm('Chép toàn bộ dữ liệu lương từ kho cũ sang kho chung? (Kho cũ chỉ đọc, không bị thay đổi.)')) return;
-    btn.disabled = true;
-    const log = msg=>{ out.textContent = msg; };
-    try{
-      const counts = await movePayrollData(log, async ()=>confirm('Kho chung đang có bản dữ liệu lương chép từ lần trước. Thay bằng bản mới nhất của kho cũ?'));
-      if(!counts){ log('Đã huỷ — chưa thay đổi gì.'); return; }
-      out.innerHTML = '<b>Đã chép xong.</b> ' + SUPA_INSERT_ORDER.filter(k=>counts[k]).map(k=>`${esc(MOVE_LABEL[k])}: ${counts[k]}`).join(' · ')
-        + '<br>Tải lại trang (Ctrl+F5) rồi so Bảng lương với kho cũ.';
-      toast('Đã chép dữ liệu lương sang kho chung.');
-    }catch(e){
-      if(e.code === 'NO_OLD_SESSION'){
-        out.innerHTML = 'Chưa có (hoặc đã hết hạn) phiên đăng nhập <b>kho cũ</b> trên trình duyệt này. Làm 3 bước: (1) mở <a href="index.html?gop=0">kho cũ</a> và đăng nhập như mọi ngày; (2) mở lại <a href="index.html?gop=1">kho chung</a>; (3) bấm lại nút này.';
-      }else{
-        out.textContent = 'Chưa chép được: ' + (e.message || e);
-      }
-    }finally{ btn.disabled = false; }
-  };
-}
-
 function bindGuide(){
-  bindMoveData();
   document.getElementById('backup-export').onclick = ()=>{
     const data = {};
     Object.keys(COLLECTIONS).forEach(key=>{
@@ -9797,7 +9927,7 @@ if(SUPABASE_ENABLED && !Auth.isLoggedIn()){
     payroll:'Danh sách lái xe', trips:'Danh sách chuyến', allowanceUsage:'Chấm công theo lái xe', fuel:'Xe khoán dầu',
     deductions:'Danh sách khoản trừ', 'cfg-drivers':'Danh sách lái xe', 'cfg-vehicles':'Danh sách xe',
     'cfg-customers':'Thiết lập lương theo khách', 'cfg-routes':'Bảng giá', 'cfg-allowance':'Phụ cấp theo khách hàng',
-    'cfg-users':'Tài khoản', audit:'Lịch sử thay đổi',
+    audit:'Lịch sử thay đổi',
   };
 
   /* ---------------- 1. Menu: thanh ngang 6 tab, xổ xuống dropdown (16/11) ----------------
@@ -10119,6 +10249,7 @@ if(SUPABASE_ENABLED && !Auth.isLoggedIn()){
     if(/^lưu/.test(t)) return 'save';
     if(/xoá đã chọn/.test(t)) return 'trash';
     if(act==='toggle-bulk-delete') return t.startsWith('huỷ') ? 'x' : 'trash';
+    if(act==='holiday-review') return 'calendarCheck';
     return null;
   }
   function decorateButtons(root){
@@ -10318,7 +10449,9 @@ if(SUPABASE_ENABLED && !Auth.isLoggedIn()){
       const visibleBoxes = ()=>[...wrap.querySelectorAll('tbody tr:not(.pg-hide) .trip-select')];
       selectAll.checked = visibleBoxes().length>0 && visibleBoxes().every(b=>b.checked);
       selectAll.onchange = e=>{
-        visibleBoxes().forEach(cb=>{ if(cb.checked!==e.target.checked){ cb.checked = e.target.checked; cb.dispatchEvent(new Event('change')); } });
+        // Chốt giá trị trước vòng lặp: sự kiện change của từng dòng cập nhật lại chính ô này.
+        const checked = e.target.checked;
+        visibleBoxes().forEach(cb=>{ if(cb.checked!==checked){ cb.checked = checked; cb.dispatchEvent(new Event('change')); } });
       };
     }
   }
@@ -10343,15 +10476,18 @@ if(SUPABASE_ENABLED && !Auth.isLoggedIn()){
   /* ---------------- 3. Thanh trên cùng + thẻ cuối sidebar ---------------- */
   function refreshChrome(){
     // Chuông: tổng cảnh báo của kỳ đang xem (đầu trang Bảng lương + dòng lương thiếu dữ liệu)
-    let warnCount = 0, overlaps = [];
+    let warnCount = 0, overlaps = [], holidays = [];
     try{
       if(!isPeriodLocked(appPeriod)){
         warnCount = payrollIssues(appPeriod).length;
         overlaps = overlapItems(appPeriod);
+        holidays = holidayItems(appPeriod);
       }
     }catch(e){}
     const overlapPending = overlaps.filter(x=>!x.status).length;
     const overlapDone = overlaps.length - overlapPending;
+    const holidayPending = holidays.filter(x=>!x.status).length;
+    const holidayDone = holidays.length - holidayPending;
     const lock = periodLockOf(appPeriod);
     const dot = document.getElementById('tb-bell-dot');
     if(dot) dot.hidden = !warnCount;
@@ -10375,9 +10511,15 @@ if(SUPABASE_ENABLED && !Auth.isLoggedIn()){
           <button type="button" class="btn sm primary" data-bell-overlap>Xử lý</button></div>`
           : overlapDone ? `<div class="tb-bell-task done"><span><b>${overlapDone}</b> chuyến trùng điểm đã duyệt — còn sửa được đến khi chốt kỳ</span>
           <button type="button" class="btn sm" data-bell-overlap>Chỉnh sửa</button></div>` : ''}
-        <button type="button" class="btn sm${overlapPending?'':' primary'}" id="tb-bell-view">${lock ? 'Xem kỳ lương' : warnCount ? 'Xem việc cần xử lý' : 'Chốt lương'}</button>`;
+        ${holidayPending ? `<div class="tb-bell-task"><span><b>${holidayPending}</b> lượt ngày lễ chờ duyệt${holidayDone?` · đã tính ${holidayDone}`:''}</span>
+          <button type="button" class="btn sm primary" data-bell-holiday>Xử lý</button></div>`
+          : holidayDone ? `<div class="tb-bell-task done"><span><b>${holidayDone}</b> lượt ngày lễ đã tính — còn sửa được đến khi chốt kỳ</span>
+          <button type="button" class="btn sm" data-bell-holiday>Chỉnh sửa</button></div>` : ''}
+        <button type="button" class="btn sm${overlapPending||holidayPending?'':' primary'}" id="tb-bell-view">${lock ? 'Xem kỳ lương' : warnCount ? 'Xem việc cần xử lý' : 'Chốt lương'}</button>`;
       const overlapBtn = bellMenu.querySelector('[data-bell-overlap]');
       if(overlapBtn) overlapBtn.onclick = ()=>{ closeBellMenu(); openOverlapReview(appPeriod); };
+      const holidayBtn = bellMenu.querySelector('[data-bell-holiday]');
+      if(holidayBtn) holidayBtn.onclick = ()=>{ closeBellMenu(); openHolidayReview(appPeriod); };
       // Mở màn hình Kỳ lương (có danh sách Việc cần xử lý + nút Chốt kỳ)
       bellMenu.querySelector('#tb-bell-view').onclick = ()=>{
         closeBellMenu();
