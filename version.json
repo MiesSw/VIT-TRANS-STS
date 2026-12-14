@@ -1,11 +1,11 @@
 {
-  "version": "2026.12.10-1007",
-  "message": "Phu cap ngay le va luong nghi le, ngay le tinh ngay cong, phu cap dien thoai cong moi khach, xem phu cap theo loai, sua o chon tat ca, Luu dem, menu va cau hinh dung chung",
-  "publishedAt": "2026-12-10T03:07:44.767Z",
+  "version": "2026.12.14-1648",
+  "message": "Luong nghi le vao Luong co dinh, cong chuan theo thang (tru Chu nhat), cot Noi dung (Nghi/Nghi le), F5 giu trang, bo loai Luu dem",
+  "publishedAt": "2026-12-14T09:48:52.466Z",
   "files": [
     {
       "path": "app.js",
-      "sha256": "c4b6f59075f96ffe5fd39d4f6076f3147867e4a1e58066dd1204a68e59b4ab5b"
+      "sha256": "2e90d5647b84dd5ef60b74cac761aceee5bd1478b3c28952662f0f52c50378d2"
     },
     {
       "path": "index.html",
@@ -41,7 +41,7 @@
     },
     {
       "path": "van-don/script.js",
-      "sha256": "76ce5c046e276d6c83fddbc66b0506c6ce8bf4ec6543aca534346897c3823c17"
+      "sha256": "dbdce38c0defe313aa1fc17ec05310bfa7c0a906f48497867dfafd7687e852d0"
     },
     {
       "path": "van-don/styles.css",

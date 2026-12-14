@@ -3758,10 +3758,19 @@ function applyDeepLink() {
 // 16/11: BỎ giới hạn theo "_scope" (từ thời mỗi ô Trang chủ chỉ mở 1 phần sidebar
 // riêng) — thanh menu trên cùng giờ dùng chung, bấm mục nào trong bất kỳ dropdown
 // nào cũng phải chuyển view được, chỉ còn bị chặn bởi quyền thật (viewAllowed).
+// F5 (tải lại) phải giữ trang/tab đang xem: ghi ?view=…&tab=… lên thanh địa chỉ (applyDeepLink đọc lại).
+function syncUrlParams(params) {
+  try {
+    const u = new URL(location.href);
+    Object.keys(params).forEach(k => { if (params[k]) u.searchParams.set(k, params[k]); else u.searchParams.delete(k); });
+    history.replaceState(history.state, '', u.href);
+  } catch (e) {}
+}
 function showView(view) {
   if (!VIEW_ORDER.includes(view)) view = 'orders';
   if (!viewAllowed(view)) view = VIEW_ORDER.find(viewAllowed) || 'none';
   state.currentView = view;
+  if (view !== 'none') syncUrlParams({ view: view, tab: view === 'contractors' ? ((document.querySelector('.nav-subitem.active') || {}).id || '').replace(/^tabbtn-/, '') : '' });
   if (view === 'contractors') ensureContractorSubpanel();
   document.getElementById('viewOrders').style.display = view === 'orders' ? '' : 'none';
   document.getElementById('viewCustomers').style.display = view === 'customers' ? '' : 'none';
@@ -3824,6 +3833,7 @@ function activateContractorSubpanel(btn) {
   document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
   btn.classList.add('active'); btn.setAttribute('aria-selected', 'true');
   document.getElementById(btn.dataset.target).classList.add('active');
+  if (state.currentView === 'contractors') syncUrlParams({ tab: String(btn.id || '').replace(/^tabbtn-/, '') });
   syncContractorToolbars(true);
   syncAddMenu();
 }
