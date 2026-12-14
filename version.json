@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.14-1648",
-  "message": "Luong nghi le vao Luong co dinh, cong chuan theo thang (tru Chu nhat), cot Noi dung (Nghi/Nghi le), F5 giu trang, bo loai Luu dem",
-  "publishedAt": "2026-12-14T09:48:52.466Z",
+  "version": "2026.12.14-1701",
+  "message": "Menu gom theo module: Tinh luong, Nha cung cap, Danh muc, Quan tri",
+  "publishedAt": "2026-12-14T10:01:43.069Z",
   "files": [
     {
       "path": "app.js",
@@ -21,7 +21,7 @@
     },
     {
       "path": "shared/menu.js",
-      "sha256": "9a0edb76efd177d1443b90ccfdb3fbb1f77d3181d37f45468669e5c5e6658a72"
+      "sha256": "5dc90c0a9465499bff8dc880b28422426d7f9b8761d3ed570b401c80576936f9"
     },
     {
       "path": "styles.css",
@@ -41,7 +41,7 @@
     },
     {
       "path": "van-don/script.js",
-      "sha256": "dbdce38c0defe313aa1fc17ec05310bfa7c0a906f48497867dfafd7687e852d0"
+      "sha256": "c3f0987353dd6ba1d9b711f3d4e839290c699795df48acd824764561f457cfcc"
     },
     {
       "path": "van-don/styles.css",

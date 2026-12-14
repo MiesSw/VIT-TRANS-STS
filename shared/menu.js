@@ -28,29 +28,23 @@
   'use strict';
   window.VT_MENU = [
     { id:'home', label:'Tổng quan', icon:'home', section:'home' },
-    { id:'keplan', label:'Kế hoạch', icon:'truck', items:[
-      { key:'trips',  label:'Lịch lái xe', icon:'truck', section:'trips' },
-      { key:'orders', label:'Đơn hàng', icon:'clipboard', vd:'view=orders',
-        vdId:'navBtnOrders', perm:'orders.view', title:'Đơn Hàng', active:true },
-    ]},
-    { id:'vanhanh', label:'Vận hành', icon:'wallet', items:[
+    // 14/12/2026 (người dùng yêu cầu): gom theo MODULE — mọi việc liên quan tính lương vào 1 module,
+    // Đơn hàng + quản lý nhà cung cấp vào 1 module, hồ sơ gốc (lái xe, xe, khách hàng) vào Danh mục.
+    { id:'tinhluong', label:'Tính lương', icon:'wallet', items:[
+      { key:'trips',          label:'Lịch lái xe',        icon:'truck',         section:'trips' },
       { key:'kyluong',        label:'Kỳ lương',           icon:'calendarCheck', section:'kyluong' },
       { key:'payroll',        label:'Bảng lương',         icon:'wallet',        section:'payroll' },
       { key:'allowanceUsage', label:'Chấm công phụ cấp',  icon:'clipboard',     section:'allowanceUsage' },
       { key:'fuel',           label:'Nhiên liệu xe',      icon:'fuel',          section:'fuel' },
       { key:'deductions',     label:'Khấu trừ lái xe',    icon:'minusCircle',   section:'deductions' },
+      { key:'cfg-customers',  label:'Lương theo dự án',   icon:'building',      section:'cfg-customers' },
+      { key:'cfg-routes',     label:'Lương theo tuyến',   icon:'route',         section:'cfg-routes' },
+      { key:'cfg-allowance',  label:'Phụ cấp',            icon:'coins',         section:'cfg-allowance' },
+      { key:'cfg-bangcong',   label:'Mẫu bảng công',      icon:'sheet',         section:'cfg-bangcong' },
     ]},
-    { id:'doixe', label:'Đội xe', icon:'bus', items:[
-      { key:'cfg-drivers',   label:'Lái xe',              icon:'idCard',   section:'cfg-drivers' },
-      { key:'cfg-vehicles',  label:'Xe',                  icon:'bus',      section:'cfg-vehicles' },
-      { key:'cfg-customers', label:'Lương theo dự án',    icon:'building', section:'cfg-customers' },
-      { key:'cfg-routes',    label:'Lương theo tuyến',    icon:'route',    section:'cfg-routes' },
-      { key:'cfg-allowance', label:'Phụ cấp',             icon:'coins',    section:'cfg-allowance' },
-      { key:'cfg-bangcong',  label:'Mẫu bảng công',       icon:'sheet',    section:'cfg-bangcong' },
-    ]},
-    { id:'danhmuc', label:'Danh mục', icon:'building', items:[
-      { key:'customers', label:'Khách hàng', icon:'building', vd:'view=customers&scope=customers',
-        vdId:'navBtnCustomers', perm:'customers.view', title:'Khách Hàng' },
+    { id:'nhacungcap', label:'Nhà cung cấp', icon:'fileText', items:[
+      { key:'orders', label:'Đơn hàng', icon:'clipboard', vd:'view=orders',
+        vdId:'navBtnOrders', perm:'orders.view', title:'Đơn Hàng', active:true },
       { key:'onboarding', label:'Nhà cung cấp', icon:'fileText', vd:'view=contractors&tab=onboarding&scope=contractors',
         vdId:'tabbtn-onboarding', target:'panel-onboarding', perm:'contractors.view', title:'Quản Lý Hợp Đồng', active:true },
       { key:'reconciliation', label:'Quản lý bảng kê', icon:'sheet', vd:'view=contractors&tab=reconciliation&scope=contractors',
@@ -59,6 +53,12 @@
         vdId:'tabbtn-documents', target:'panel-documents', perm:'reconciliations.view', title:'Quản Lý Tài Liệu (hồ sơ gửi đi)' },
       { key:'leads', label:'Tìm kiếm nhà thầu', icon:'search', vd:'view=contractors&tab=leads&scope=contractors',
         vdId:'tabbtn-leads', target:'panel-leads', perm:'contractors.view', title:'Tìm Kiếm Nhà Thầu (nhà thầu tiềm năng)' },
+    ]},
+    { id:'danhmuc', label:'Danh mục', icon:'building', items:[
+      { key:'cfg-drivers',   label:'Lái xe',     icon:'idCard',   section:'cfg-drivers' },
+      { key:'cfg-vehicles',  label:'Xe',         icon:'bus',      section:'cfg-vehicles' },
+      { key:'customers', label:'Khách hàng', icon:'building', vd:'view=customers&scope=customers',
+        vdId:'navBtnCustomers', perm:'customers.view', title:'Khách Hàng' },
     ]},
     { id:'quantri', label:'Quản trị', icon:'shield', items:[
       // Tài khoản & phân quyền quản lý ở app Vận đơn (kho chung).

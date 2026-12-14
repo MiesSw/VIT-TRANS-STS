@@ -3875,9 +3875,9 @@ function ensureContractorSubpanel() {
    làm bên app Lương, sửa bằng cách tính toạ độ tay qua getBoundingClientRect).
    ============================================================ */
 // Tab của nhóm chứa trang đang mở được gạch chân (giống bố cục tham khảo):
-// Đơn Hàng nằm trong "Kế hoạch", Khách Hàng + Nhà Thầu trong "Danh mục",
-// Quản Trị trong "Quản trị" — khớp đúng TOP_NAV bên app Lương (../app.js).
-const VIEW_TOP_TAB = { orders: 'keplan', customers: 'danhmuc', contractors: 'danhmuc', admin: 'quantri' };
+// Đơn Hàng + Nhà Thầu nằm trong module "Nhà cung cấp", Khách Hàng trong "Danh mục",
+// Quản Trị trong "Quản trị" — khớp đúng id nhóm ở shared/menu.js.
+const VIEW_TOP_TAB = { orders: 'nhacungcap', customers: 'danhmuc', contractors: 'nhacungcap', admin: 'quantri' };
 function syncTopNavCurrent(view) {
   const cur = VIEW_TOP_TAB[view] || '';
   document.querySelectorAll('#navroot .topnav-tab').forEach(t => t.classList.toggle('current', t.dataset.tab === cur));
