@@ -785,6 +785,7 @@ function openCustomerForm(id) {
     document.getElementById('customerId').value = '';
     document.getElementById('customerMaKH').value = 'KH' + pad(state.customers.length + 1, 4);
   }
+  refreshCustomerTemplateBox(id || null);
   openModal('customerModalOverlay');
 }
 
@@ -3634,6 +3635,390 @@ async function buildCustomerStatementBuffer(templateBuffer, orders, kh) {
   return await wb.xlsx.writeBuffer();
 }
 
+/* ---- MẪU BẢNG KÊ RIÊNG THEO KHÁCH HÀNG (15/12/2026) ----
+   Mỗi khách hàng có thể gán 1 file mẫu riêng (sửa Khách Hàng › Mẫu bảng kê riêng). Khi xuất bảng kê:
+   khách có mẫu riêng → dùng mẫu riêng (hàm dưới), khách chưa gán → dùng mẫu chung như cũ.
+   Mẫu riêng có bố cục khác nhau nên được TỰ NHẬN DẠNG, không dùng số dòng cố định:
+   - dòng header = dòng có ô "STT"; dữ liệu bắt đầu ngay dưới; chân bảng = dòng "TỔNG CỘNG" đầu tiên;
+   - cột đổ theo TÊN HEADER (BK_RIENG_FIELDS); cột không có tên header mà dòng dữ liệu đầu có công thức
+     (vd cột phụ Q:U của mẫu ZTO) thì chép công thức xuống mọi dòng;
+   - mẫu có cột "Số điểm trả" (vd ZTO): mỗi chuyến 1 tuyến chính + các điểm rải, mỗi điểm 1 dòng.
+     Đơn rải điểm nhận ra qua ghi chú "Rải điểm của chuyến <mã đơn tuyến chính>"; dòng tuyến chính mang
+     ngày, xe, cước, khối lượng, số điểm trả; dòng rải điểm chỉ ghi điểm đến + tỉnh đến.
+     Phí rải điểm = Số điểm trả × đơn giá ở ô cạnh nhãn "Phí rải điểm xe 2 tấn" / "... 5 tấn ..." trong mẫu. */
+const BK_RIENG_PREFIX = 'vittrans_bang_ke_kh_template_b64__';
+const bkRiengKey = khId => BK_RIENG_PREFIX + khId;
+const BK_RIENG_RAI_RE = /Rải điểm của chuyến\s+([A-Za-z0-9_-]+)/i;
+
+function bkRiengCellText(cell) {
+  const v = cell && cell.value;
+  if (v == null) return '';
+  if (typeof v === 'object' && !(v instanceof Date)) {
+    if (Array.isArray(v.richText)) return v.richText.map(t => t.text).join('');
+    if (v.result != null && typeof v.result !== 'object') return String(v.result);
+    if (v.text != null) return String(v.text);
+    return '';
+  }
+  return String(v);
+}
+function bkRiengLoaiXe(v) {           // tải trọng → nhóm xe của bảng giá: 2 / 5 / 8 (tấn)
+  const n = loaiXeNum(v);
+  if (n === null) return loaiXeExcel(v);
+  return n <= 2.5 ? 2 : n <= 6 ? 5 : 8;
+}
+function bkRiengDiemDen(o) {
+  return [o.ten_nhan, o.dia_chi_nhan].map(s => String(s || '').trim()).filter(Boolean).join(' - ');
+}
+// Bỏ các dấu ghi tự động khi nhập kế hoạch (không phải nội dung gửi khách)
+function bkRiengGhiChu(s) {
+  return String(s || '')
+    .replace(/\[Nhập KH[^\]]*\]/gi, '').replace(/Tuyến chính\.?/gi, '').replace(/Số điểm trả:\s*\d+\.?/gi, '')
+    .replace(BK_RIENG_RAI_RE, '').replace(/LX:\s*[^.;]*[.;]?/gi, '')
+    .replace(/\s{2,}/g, ' ').replace(/^[\s.,;]+|[\s.,;]+$/g, '');
+}
+
+// Cột của mẫu riêng — nhận theo tên header (chữ thường, gọn khoảng trắng). money = cộng vào cột Tổng cộng.
+const BK_RIENG_FIELDS = [
+  { key: 'stt',      headers: ['stt'] },
+  { key: 'ngay',     headers: ['ngày', 'ngày giao', 'ngày giao hàng'] },
+  { key: 'diemDi',   headers: ['điểm đi', 'kho lấy hàng'] },
+  { key: 'diemDen',  headers: ['điểm đến', 'địa chỉ nhận'] },
+  { key: 'tinhDen',  headers: ['tỉnh đến', 'tỉnh nhận'] },
+  { key: 'loaiXe',   headers: ['loại xe', 'tải trọng'] },
+  { key: 'bks',      headers: ['bks', 'biển số', 'biển số xe'] },
+  { key: 'cuoc',     headers: ['cước vận chuyển', 'cước'], money: true },
+  { key: 'soDiem',   headers: ['số điểm trả'] },
+  { key: 'phiRai',   headers: ['phí rải điểm'], money: true },
+  { key: 'klTan',    headers: ['khối lượng (tấn)', 'khối lượng(tấn)'] },
+  { key: 'klKg',     headers: ['khối lượng (kg)', 'khối lượng'] },
+  { key: 'soKien',   headers: ['số kiện'] },
+  { key: 'phiLau',   headers: ['phí bốc xếp lên lầu'], money: true },
+  { key: 'phiBoc',   headers: ['phí bốc xếp'], money: true },
+  { key: 'phatSinh', headers: ['phát sinh', 'phí phát sinh'], money: true },
+  { key: 'tong',     headers: ['tổng cộng', 'thành tiền'] },
+  { key: 'ghiChu',   headers: ['ghi chú'] },
+  { key: 'bill',     headers: ['mã đơn', 'bill vit', 'mã vận đơn'] }
+];
+
+/* Gom đơn thành dòng bảng kê. coDiem = mẫu có cột "Số điểm trả" → gom điểm rải vào chuyến. */
+function bkRiengRows(orders, coDiem) {
+  const sorted = orders.slice().sort((a, b) => (a.ngay_giao_hang || '9999').localeCompare(b.ngay_giao_hang || '9999') || String(a.bill_vit || '').localeCompare(String(b.bill_vit || '')));
+  const trips = [];
+  if (!coDiem) { sorted.forEach(o => trips.push({ main: o, rai: [] })); return trips; }
+  const bills = new Set(sorted.map(o => o.bill_vit).filter(Boolean));
+  const raiOf = new Map();
+  sorted.forEach(o => {
+    const m = BK_RIENG_RAI_RE.exec(o.ghi_chu || '');
+    if (m && m[1] !== o.bill_vit && bills.has(m[1])) {
+      if (!raiOf.has(m[1])) raiOf.set(m[1], []);
+      raiOf.get(m[1]).push(o);
+    } else trips.push({ main: o, rai: null });
+  });
+  trips.forEach(t => { t.rai = raiOf.get(t.main.bill_vit) || []; });
+  return trips;
+}
+
+async function buildCustomTemplateStatementBuffer(templateBuffer, orders, kh) {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(templateBuffer);
+  const ws = wb.getWorksheet(BK_KH_SHEET_NAME) || wb.worksheets.find(s => s.state !== 'hidden') || wb.worksheets[0];
+  if (!ws) throw new Error('File mẫu không có sheet nào');
+  const norm = v => bkNormHeader(v);
+  const maxCol = Math.max(ws.columnCount || 0, 16);
+
+  // 1) Nhận dạng bố cục
+  let headerRow = 0;
+  for (let r = 1; r <= Math.min(ws.rowCount, 60) && !headerRow; r++) {
+    for (let c = 1; c <= maxCol; c++) if (norm(bkRiengCellText(ws.getCell(r, c))) === 'stt') { headerRow = r; break; }
+  }
+  if (!headerRow) throw new Error('Không thấy dòng tiêu đề có ô "STT" trong file mẫu');
+  const dataStart = headerRow + 1;
+  let footerStart = 0;
+  for (let r = dataStart; r <= ws.rowCount && !footerStart; r++) {
+    for (let c = 1; c <= maxCol; c++) if (norm(bkRiengCellText(ws.getCell(r, c))).startsWith('tổng cộng')) { footerStart = r; break; }
+  }
+  if (!footerStart) throw new Error('Không thấy dòng "TỔNG CỘNG" trong file mẫu');
+
+  const col = {};
+  for (let c = 1; c <= maxCol; c++) {
+    const h = norm(bkRiengCellText(ws.getCell(headerRow, c)));
+    if (!h) continue;
+    const f = BK_RIENG_FIELDS.find(x => x.headers.includes(h));
+    if (f && !col[f.key]) col[f.key] = c;
+  }
+  const coDiem = !!col.soDiem;
+  const L = c => bkColLetter(c);
+
+  // Đơn giá phí rải điểm: ô số ngay bên phải nhãn "Phí rải điểm xe 2 tấn" / "Phí rải điểm xe 5 tấn ..." (phía trên header)
+  const rate = { r2: null, r58: null };
+  for (let r = 1; r < headerRow; r++) {
+    for (let c = 1; c < maxCol; c++) {
+      const t = norm(bkRiengCellText(ws.getCell(r, c)));
+      if (!t.startsWith('phí rải điểm')) continue;
+      const vCell = ws.getCell(r, c + 1), v = Number(vCell.value);
+      if (!isFinite(v)) continue;
+      const ref = { addr: `$${L(c + 1)}$${r}`, v };
+      if (/\b2\s*tấn/.test(t) && !/[58]\s*tấn/.test(t)) rate.r2 = ref; else rate.r58 = ref;
+    }
+  }
+
+  // 2) Chụp định dạng dòng dữ liệu đầu (tuyến chính) và dòng kế (điểm rải), cột phụ, phần chân bảng
+  const lastStyleCol = maxCol;
+  const styleRow = r => { const s = {}; for (let c = 1; c <= lastStyleCol; c++) s[c] = bkCloneStyle(ws.getCell(r, c).style); return s; };
+  const mainStyle = styleRow(dataStart);
+  const subStyle = dataStart + 1 < footerStart ? styleRow(dataStart + 1) : mainStyle;
+  const mainHeight = ws.getRow(dataStart).height, subHeight = dataStart + 1 < footerStart ? ws.getRow(dataStart + 1).height : mainHeight;
+  const mapped = new Set(Object.values(col));
+  const helper = [];
+  for (let c = 1; c <= lastStyleCol; c++) {
+    if (mapped.has(c)) continue;
+    const cell = ws.getCell(dataStart, c);
+    const headerEmpty = !norm(bkRiengCellText(ws.getCell(headerRow, c)));
+    if (cell.formula) helper.push({ c, formula: cell.formula });
+    else if (headerEmpty && cell.value != null && typeof cell.value !== 'object') helper.push({ c, value: cell.value });
+  }
+  const tplLastRow = ws.rowCount;
+  const merges = ((ws.model && ws.model.merges) || []).slice();
+  const footerMerges = merges.filter(m => Number((/(\d+)/.exec(m) || [])[1]) >= footerStart);
+  const footer = [];
+  for (let r = footerStart; r <= tplLastRow; r++) {
+    const cells = [];
+    for (let c = 1; c <= lastStyleCol; c++) {
+      const cell = ws.getCell(r, c);
+      const isSlave = ExcelJS.ValueType && cell.type === ExcelJS.ValueType.Merge;
+      cells.push({ c, style: bkCloneStyle(cell.style), value: isSlave ? null : bkCloneValue(cell.value) });
+    }
+    footer.push({ r, height: ws.getRow(r).height, cells });
+  }
+  footerMerges.forEach(rg => { try { ws.unMergeCells(rg); } catch (e) {} });
+  merges.filter(m => { const a = Number((/(\d+)/.exec(m) || [])[1]); return a >= dataStart && a < footerStart; })
+    .forEach(rg => { try { ws.unMergeCells(rg); } catch (e) {} });
+  for (let r = dataStart; r <= tplLastRow; r++) {
+    for (let c = 1; c <= lastStyleCol; c++) { const cell = ws.getCell(r, c); cell.value = null; cell.style = {}; }
+    ws.getRow(r).height = undefined;
+  }
+
+  // 3) Đổ dữ liệu
+  const trips = bkRiengRows(orders, coDiem);
+  const moneyCols = BK_RIENG_FIELDS.filter(f => f.money && col[f.key]).map(f => col[f.key]);
+  const set = (r, key, v) => { if (col[key] && v !== undefined && v !== null && v !== '') ws.getCell(r, col[key]).value = v; };
+  let r = dataStart, sumTong = 0;
+  const dates = [];
+  trips.forEach((t, idx) => {
+    const o = t.main;
+    const points = coDiem ? [o, ...t.rai] : [o];
+    points.forEach((p, k) => {
+      const isMain = k === 0;
+      const st = isMain ? mainStyle : subStyle;
+      for (let c = 1; c <= lastStyleCol; c++) ws.getCell(r, c).style = bkCloneStyle(st[c]);
+      const h = isMain ? mainHeight : subHeight; if (h) ws.getRow(r).height = h;
+      set(r, 'diemDen', bkRiengDiemDen(p) || p.dia_chi_nhan || '');
+      set(r, 'tinhDen', p.tinh_nhan || '');
+      if (isMain) {
+        set(r, 'stt', idx + 1);
+        const d = bkDateValue(o.ngay_giao_hang);
+        if (d) { set(r, 'ngay', d); dates.push(o.ngay_giao_hang.slice(0, 10)); if (col.ngay) ws.getCell(r, col.ngay).numFmt = 'dd/mm/yyyy'; }
+        set(r, 'diemDi', o.kho_lay_hang || '');
+        const lx = coDiem ? bkRiengLoaiXe(o.tai_trong_xe) : loaiXeExcel(o.tai_trong_xe);
+        set(r, 'loaiXe', lx);
+        set(r, 'bks', o.bks || '');
+        const cuoc = Number(o.cuoc_ban) || 0, ps = Number(o.phat_sinh_ban) || 0;
+        set(r, 'cuoc', cuoc);
+        set(r, 'phatSinh', ps);
+        let phiRai = 0;
+        if (coDiem) {
+          const n = t.rai.length;
+          set(r, 'soDiem', n);
+          if (col.phiRai) {
+            const rt = lx === 2 ? rate.r2 : rate.r58;
+            const other = lx === 2 ? rate.r58 : rate.r2;
+            if (rt) {
+              phiRai = n * rt.v;
+              const f = (rate.r2 && rate.r58 && col.loaiXe)
+                ? `${L(col.soDiem)}${r}*IF(${L(col.loaiXe)}${r}=2,${rate.r2.addr},${rate.r58.addr})`
+                : `${L(col.soDiem)}${r}*${rt.addr}`;
+              ws.getCell(r, col.phiRai).value = { formula: f, result: phiRai };
+            } else if (!other) ws.getCell(r, col.phiRai).value = 0;
+          }
+        }
+        const kl = Number(o.khoi_luong) || 0;
+        if (kl) { set(r, 'klTan', Number((kl / 1000).toFixed(5))); set(r, 'klKg', kl); }
+        set(r, 'soKien', Number(o.so_kien) || '');
+        // Ghi chú tuyến chính + ghi chú từng điểm rải (kèm tên điểm), đã bỏ các dấu ghi tự động
+        const gc = [bkRiengGhiChu(o.ghi_chu), ...(coDiem ? t.rai : []).map(x => {
+          const g = bkRiengGhiChu(x.ghi_chu);
+          return g ? `${String(x.ten_nhan || '').trim() || 'Điểm rải'}: ${g}` : '';
+        })].filter(Boolean).join('; ');
+        set(r, 'ghiChu', gc);
+        set(r, 'bill', o.bill_vit || '');
+        if (col.tong) {
+          const tong = cuoc + ps + phiRai;
+          const f = moneyCols.length ? '(' + moneyCols.map(c => L(c) + r).join('+') + ')' : '0';
+          ws.getCell(r, col.tong).value = { formula: f, result: tong };
+          sumTong += tong;
+        }
+      }
+      helper.forEach(hp => {
+        const cell = ws.getCell(r, hp.c);
+        if (hp.formula) cell.value = { formula: bkShiftFormulaRow(hp.formula, dataStart, r) };
+        else cell.value = bkCloneValue(hp.value);
+      });
+      r++;
+    });
+  });
+  if (r === dataStart) throw new Error('Không có dòng nào để xuất');
+  try { wb.calcProperties.fullCalcOnLoad = true; } catch (e) {}
+
+  // 4) Đặt lại chân bảng ngay sau dòng dữ liệu cuối
+  const lastDataRow = r - 1;
+  const offset = (lastDataRow + 1) - footerStart;
+  footer.forEach(fr => {
+    const nr = fr.r + offset;
+    if (fr.height) ws.getRow(nr).height = fr.height;
+    fr.cells.forEach(cd => {
+      const cell = ws.getCell(nr, cd.c);
+      cell.style = bkCloneStyle(cd.style);
+      if (cd.value == null) return;
+      const v = bkCloneValue(cd.value);
+      // công thức trong chân bảng trỏ tới các dòng chân bảng khác (vd O26 = O25*8%) → dịch theo offset
+      if (v && typeof v === 'object' && v.formula) {
+        v.formula = String(v.formula).split('"').map((seg, i) => i % 2 ? seg :
+          seg.replace(/(?<![A-Za-z0-9_$.!])(\$?[A-Z]{1,3})(\$?)(\d+)(?![\d(A-Za-z_])/g,
+            (m, cp, abs, row) => Number(row) >= footerStart ? cp + abs + (Number(row) + offset) : m)).join('"');
+        delete v.result;
+      }
+      cell.value = v;
+    });
+  });
+  const rowTotal = footerStart + offset;
+  const vat = sumTong * 0.08, thanhTien = sumTong + vat;
+  if (col.tong) {
+    const tl = L(col.tong);
+    ws.getCell(rowTotal, col.tong).value = { formula: `SUBTOTAL(9,${tl}${dataStart}:${tl}${lastDataRow})`, result: sumTong };
+    // VAT / THÀNH TIỀN: giữ công thức của mẫu (đã dịch dòng), chỉ điền sẵn kết quả
+    const cVat = ws.getCell(rowTotal + 1, col.tong), cTT = ws.getCell(rowTotal + 2, col.tong);
+    if (cVat.formula) cVat.value = { formula: cVat.formula, result: vat };
+    if (cTT.formula) cTT.value = { formula: cTT.formula, result: thanhTien };
+  }
+  footerMerges.forEach(rg => { try { ws.mergeCells(rg.replace(/\d+/g, m => String(Number(m) + offset))); } catch (e) {} });
+
+  // Tổng tiền bằng chữ: ô bên phải nhãn "Tổng tiền bằng chữ"
+  for (let rr = rowTotal; rr <= ws.rowCount; rr++) {
+    for (let c = 1; c < maxCol; c++) {
+      if (norm(bkRiengCellText(ws.getCell(rr, c))).startsWith('tổng tiền bằng chữ')) {
+        ws.getCell(rr, c + 1).value = numberToVietnameseWords(thanhTien);
+        rr = ws.rowCount + 1; break;
+      }
+    }
+  }
+  // Vùng in: dịch dòng cuối theo offset
+  try {
+    const pa = String(ws.pageSetup.printArea || '');
+    const m = /^\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)$/.exec(pa.split('!').pop());
+    if (m && Number(m[4]) >= footerStart) ws.pageSetup.printArea = `${m[1]}$${m[2]}:${m[3]}$${Number(m[4]) + offset}`;
+  } catch (e) {}
+
+  // 5) Phần đầu: khoảng ngày, số bảng kê (tháng), thông tin khách hàng — chỉ ghi đè khi có dữ liệu
+  const sortedDates = dates.slice().sort();
+  const vn = iso => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '';
+  const khMap = { 'tên khách hàng': kh.ten_kh, 'địa chỉ': kh.dia_chi, 'mã số thuế': kh.mst, 'pic': kh.pic };
+  for (let rr = 1; rr < headerRow; rr++) {
+    for (let c = 1; c <= maxCol; c++) {
+      const cell = ws.getCell(rr, c);
+      const raw = bkRiengCellText(cell), t = norm(raw);
+      if (!t) continue;
+      if (t.startsWith('từ ngày') && sortedDates.length) {
+        const tail = raw.includes(',') ? raw.slice(raw.indexOf(',')).replace(/\s+$/, '') : '';
+        cell.value = `Từ ngày ${vn(sortedDates[0])} - ${vn(sortedDates[sortedDates.length - 1])}${tail}`;
+      } else if (t.startsWith('bảng kê số') && sortedDates.length) {
+        const last = sortedDates[sortedDates.length - 1];
+        cell.value = raw.replace(/\d{1,2}\.\d{4}/, last.slice(5, 7) + '.' + last.slice(0, 4));
+      } else if (c <= 2 && Object.prototype.hasOwnProperty.call(khMap, t) && khMap[t]) {
+        // ô giá trị: ô đầu tiên bên phải bắt đầu bằng ":" (mẫu VIT TRANS), không có thì cột C
+        let vc = 3;
+        for (let c2 = c + 1; c2 <= Math.min(maxCol, c + 4); c2++) if (/^\s*:/.test(bkRiengCellText(ws.getCell(rr, c2)))) { vc = c2; break; }
+        ws.getCell(rr, vc).value = ': ' + khMap[t];
+      }
+    }
+  }
+
+  // 6) Chỉ giữ sheet bảng kê; ô còn công thức trỏ sang sheet/workbook khác → đổi thành giá trị tĩnh
+  [...wb.worksheets].forEach(sheet => { if (sheet.id !== ws.id) wb.removeWorksheet(sheet.id); });
+  ws.eachRow({ includeEmpty: false }, row => {
+    row.eachCell({ includeEmpty: false }, cell => {
+      const f = cell.formula || (cell.value && cell.value.sharedFormula) || '';
+      if (/!|\[\d+\]/.test(f)) {
+        const res = cell.value && cell.value.result;
+        cell.value = (res === undefined || (res && typeof res === 'object')) ? null : res;
+      }
+    });
+  });
+  try { wb.definedNames.model = wb.definedNames.model.filter(d => !/^_xlnm\./i.test(d.name)); } catch (e) { console.warn(e); }
+  return await wb.xlsx.writeBuffer();
+}
+
+// Kiểm tra file mẫu riêng: đọc được, có dòng STT và dòng TỔNG CỘNG
+async function bkRiengValidate(buffer) {
+  if (!(await loadExcelJS())) return false;
+  try {
+    const test = new ExcelJS.Workbook();
+    await test.xlsx.load(buffer);
+    const ws = test.getWorksheet(BK_KH_SHEET_NAME) || test.worksheets.find(s => s.state !== 'hidden') || test.worksheets[0];
+    let hasStt = false, hasTong = false;
+    ws.eachRow({ includeEmpty: false }, row => row.eachCell({ includeEmpty: false }, cell => {
+      const t = bkNormHeader(bkRiengCellText(cell));
+      if (t === 'stt') hasStt = true;
+      if (t.startsWith('tổng cộng')) hasTong = true;
+    }));
+    if (!hasStt || !hasTong) { showToast('File mẫu cần có dòng tiêu đề với ô "STT" và dòng "TỔNG CỘNG" ở cuối bảng.', 'error'); return false; }
+    return true;
+  } catch (e) {
+    console.error(e);
+    showToast('Không đọc được file Excel này. Vui lòng chọn lại.', 'error');
+    return false;
+  }
+}
+
+/* Khu "Mẫu bảng kê riêng" trong cửa sổ Sửa Khách Hàng */
+async function refreshCustomerTemplateBox(khId) {
+  const box = document.getElementById('customerTemplateBox');
+  if (!box) return;
+  box.hidden = !khId;
+  if (!khId) return;
+  const st = document.getElementById('customerTemplateStatus');
+  st.textContent = 'Đang kiểm tra…';
+  const b64 = await TemplateStore.get(bkRiengKey(khId));
+  if (state.editingCustomerId !== khId) return;
+  st.textContent = b64 ? 'Đang dùng mẫu riêng của khách hàng này.' : 'Chưa gán — đang dùng mẫu bảng kê chung.';
+  document.getElementById('btnCustomerTemplateRemove').hidden = !b64;
+  document.getElementById('btnCustomerTemplateDownload').hidden = !b64;
+}
+async function chooseCustomerTemplate() {
+  const khId = state.editingCustomerId;
+  if (!khId) return;
+  const buffer = await pickExcelFile();
+  if (!buffer || !(await bkRiengValidate(buffer))) return;
+  await TemplateStore.set(bkRiengKey(khId), arrayBufferToBase64(buffer));
+  refreshCustomerTemplateBox(khId);
+}
+function removeCustomerTemplate() {
+  const khId = state.editingCustomerId;
+  if (!khId) return;
+  askConfirm('Bỏ mẫu bảng kê riêng của khách hàng này? Lần xuất sau sẽ dùng mẫu chung.', async () => {
+    await TemplateStore.remove(bkRiengKey(khId));
+    showToast('Đã bỏ mẫu riêng — khách hàng này dùng mẫu chung.', 'success');
+    refreshCustomerTemplateBox(khId);
+  });
+}
+async function downloadCustomerTemplate() {
+  const khId = state.editingCustomerId;
+  const b64 = khId && await TemplateStore.get(bkRiengKey(khId));
+  if (!b64) return;
+  const kh = customerById(khId) || {};
+  const tenSafe = String(kh.ten_kh || 'Khach hang').replace(/[\\/:*?"<>|]/g, '').trim();
+  triggerBlobDownload(new Blob([base64ToArrayBuffer(b64)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `Mau bang ke - ${tenSafe}.xlsx`);
+}
+
 async function chooseAndStoreCustomerStatementTemplate() {
   const buffer = await pickExcelFile();
   if (!buffer) return null;
@@ -3662,13 +4047,31 @@ async function exportCustomerStatement() {
     showToast('Danh sách đang lọc có nhiều hơn 1 khách hàng. Vui lòng gõ tên khách hàng vào ô tìm kiếm để lọc còn 1 khách hàng rồi xuất lại.', 'error');
     return;
   }
+  const list = orders.slice().sort((a, b) => (a.ngay_giao_hang || '9999').localeCompare(b.ngay_giao_hang || '9999'));
+  const first = list[0];
+  const kh = customerById(first.khach_hang_id) || { ten_kh: first.khach_hang_name || '' };
+  const tenSafe = String(kh.ten_kh || 'Khach hang').replace(/[\\/:*?"<>|]/g, '').trim();
+
+  // Khách hàng có mẫu bảng kê riêng → xuất theo mẫu riêng; chưa gán → mẫu chung bên dưới
+  const riengB64 = first.khach_hang_id ? await TemplateStore.get(bkRiengKey(first.khach_hang_id)) : null;
+  if (riengB64) {
+    if (!(await loadExcelJS())) return;
+    let out;
+    try {
+      out = await buildCustomTemplateStatementBuffer(base64ToArrayBuffer(riengB64), list, kh);
+    } catch (e) {
+      console.error(e);
+      showToast('Không xuất được theo mẫu riêng của khách hàng này (' + (e && e.message ? e.message : e) + '). Vào Khách Hàng › Sửa để chọn lại file mẫu.', 'error');
+      return;
+    }
+    triggerBlobDownload(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `Bang ke khach hang - ${tenSafe} - ${todayISODate()}.xlsx`);
+    showToast('Đã xuất bảng kê theo mẫu riêng của khách hàng.', 'success');
+    return;
+  }
   if (orders.length > BK_KH_MAX_ROWS) {
     showToast(`File mẫu chỉ hỗ trợ tối đa ${BK_KH_MAX_ROWS} dòng/lần xuất, danh sách đang lọc có ${orders.length} dòng. Vui lòng lọc bớt rồi xuất lại.`, 'error');
     return;
   }
-  const list = orders.slice().sort((a, b) => (a.ngay_giao_hang || '9999').localeCompare(b.ngay_giao_hang || '9999'));
-  const first = list[0];
-  const kh = customerById(first.khach_hang_id) || { ten_kh: first.khach_hang_name || '' };
 
   let stored = null;
   stored = await TemplateStore.get(BK_KH_TEMPLATE_KEY);
@@ -3692,7 +4095,6 @@ async function exportCustomerStatement() {
     return;
   }
   const blob = new Blob([outBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-  const tenSafe = String(kh.ten_kh || 'Khach hang').replace(/[\\/:*?"<>|]/g, '').trim();
   triggerBlobDownload(blob, `Bang ke khach hang - ${tenSafe} - ${todayISODate()}.xlsx`);
   showToast('Đã xuất bảng kê khách hàng.', 'success');
 }
@@ -3968,6 +4370,9 @@ function bindEvents() {
 
   // Customer form
   document.getElementById('btnSaveCustomer').onclick = saveCustomer;
+  document.getElementById('btnCustomerTemplateChoose').onclick = withPerm('orders', 'export', chooseCustomerTemplate);
+  document.getElementById('btnCustomerTemplateRemove').onclick = withPerm('orders', 'export', removeCustomerTemplate);
+  document.getElementById('btnCustomerTemplateDownload').onclick = downloadCustomerTemplate;
   document.getElementById('customerForm').onsubmit = e => e.preventDefault();
   document.getElementById('customerSearchInput').oninput = e => renderCustomerTable(e.target.value);
   document.getElementById('btnOpenNewCustomer').onclick = withPerm('customers', 'create', () => openCustomerForm(null));

@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.14-1701",
-  "message": "Menu gom theo module: Tinh luong, Nha cung cap, Danh muc, Quan tri",
-  "publishedAt": "2026-12-14T10:01:43.069Z",
+  "version": "2026.12.15-1001",
+  "message": "Bang ke khach hang: mau rieng theo tung khach (vd ZTO)",
+  "publishedAt": "2026-12-15T03:01:44.727Z",
   "files": [
     {
       "path": "app.js",
@@ -33,7 +33,7 @@
     },
     {
       "path": "van-don/index.html",
-      "sha256": "a072584d3e1bb918d28b865f4468c548efd1cdc01f4eab6594e7aad0d239c923"
+      "sha256": "5fe336e80c1655411650cd9c29a174ae6b3a36a99fb16680d736fbbf90235eb0"
     },
     {
       "path": "van-don/menu-vd.js",
@@ -41,7 +41,7 @@
     },
     {
       "path": "van-don/script.js",
-      "sha256": "c3f0987353dd6ba1d9b711f3d4e839290c699795df48acd824764561f457cfcc"
+      "sha256": "5c3b564eba80dfe53cd4d1d8799d8ac7188652d0c1b9cda46cf2d9ef5ac8e2e0"
     },
     {
       "path": "van-don/styles.css",
