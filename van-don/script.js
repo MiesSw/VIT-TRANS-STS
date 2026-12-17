@@ -95,6 +95,7 @@ const state = {
   leadDrafts: new Map(),    // Tìm Kiếm Nhà Thầu: dòng đang sửa/thêm mới trên bảng (key → { id, isNew, fields })
   missingTables: new Set(), // bảng bổ sung chưa tạo trên Supabase (xem TABLES.optional)
   useSupabase: false,
+  partnerMissing: false,   // true = Supabase chưa có cột "Đối tác"
   supabaseClient: null,
   cloudOnline: null,     // null = đang kết nối lần đầu, true = OK, false = mất kết nối (đang tự thử lại)
   cloudLoaded: false,    // đã từng tải dữ liệu thành công từ Supabase trong phiên này
@@ -326,11 +327,13 @@ function scheduleRetry() {
    ngay lần tải đầu: sai key, chưa tạo bảng).
    ============================================================ */
 const CONTRACTOR_LIST_COLS = 'id,ma_nha_thau,ten_nha_thau,mst,dia_chi,stk,ten_ngan_hang,loai_hinh,ky_doi_soat,created_at';
+// Cột thêm cho ô "Đối tác" (supabase/nang_cap_2026-12-17_doi_tac.sql)
+const CONTRACTOR_PARTNER_COLS = CONTRACTOR_LIST_COLS + ',pic,sdt,la_doi_tac,doi_tac_id';
 // Cột `files` của nhà thầu có thể chứa file PDF base64 vài MB → KHÔNG tải cùng danh sách,
 // chỉ tải khi mở xem/sửa (DB.loadContractorFiles) hoặc nền khi vào màn hình Nhà Thầu.
 const TABLES = {
   customers:       { local: LOCAL_KEYS.customers,       select: '*',                  toDb: mapCustomerToDb,       fromDb: mapCustomerFromDb },
-  contractors:     { local: LOCAL_KEYS.contractors,     select: CONTRACTOR_LIST_COLS, toDb: mapContractorToDb,     fromDb: mapContractorFromDb },
+  contractors:     { local: LOCAL_KEYS.contractors,     select: CONTRACTOR_PARTNER_COLS, fallbackSelect: CONTRACTOR_LIST_COLS, toDb: mapContractorToDb,     fromDb: mapContractorFromDb },
   orders:          { local: LOCAL_KEYS.orders,          select: '*',                  toDb: mapOrderToDb,          fromDb: mapOrderFromDb },
   reconciliations: { local: LOCAL_KEYS.reconciliations, select: '*',                  toDb: mapReconciliationToDb, fromDb: mapReconciliationFromDb },
   // optional: bảng thêm sau (supabase_documents_setup.sql) — chưa tạo thì coi như rỗng, không làm hỏng cả app
@@ -341,12 +344,19 @@ const TABLES = {
 };
 const ALL_TABLES = Object.keys(TABLES);
 
-async function fetchAllRows(table) {
+async function fetchAllRows(table, select) {
+  const T = TABLES[table];
   const rows = [];
   for (let from = 0; ; from += PAGE_SIZE) {
-    const { data, error } = await state.supabaseClient.from(table).select(TABLES[table].select)
+    const { data, error } = await state.supabaseClient.from(table).select(select || T.select)
       .order('created_at', { ascending: false }).order('id').range(from, from + PAGE_SIZE - 1);
+    // 42703 = thiếu cột: kho chưa chạy SQL nâng cấp → đọc theo cột cũ
+    if (error && error.code === '42703' && !select && T.fallbackSelect) {
+      state.partnerMissing = true;
+      return fetchAllRows(table, T.fallbackSelect);
+    }
     if (error) throw error;
+    if (!select && T.fallbackSelect) state.partnerMissing = false;
     rows.push(...data);
     if (data.length < PAGE_SIZE) return rows;
   }
@@ -535,7 +545,15 @@ function writeLocal(k, d) { localStorage.setItem(k, JSON.stringify(d)); }
 /* DB FIELD MAPPING (tên cột app = tên cột Supabase — tiếng Việt viết tắt 1-1) */
 function mapCustomerToDb(c) {
   const p = { ma_kh: c.ma_kh, ten_kh: c.ten_kh, pic: c.pic||null, sdt: c.sdt||null, dia_chi: c.dia_chi||null, mst: c.mst||null };
+  addPartnerCols(p, c, ['stk', 'ten_ngan_hang']);
   if (c.id) p.id = c.id; return p;
+}
+// Cột của ô "Đối tác": chỉ ghi khi form thực sự đặt giá trị (nhập Excel / kho chưa nâng cấp thì bỏ qua).
+// doi_tac_id do máy chủ tự quản, app không ghi.
+function addPartnerCols(p, c, textCols) {
+  if (typeof c.la_doi_tac !== 'boolean') return;
+  p.la_doi_tac = c.la_doi_tac;
+  textCols.forEach(k => { p[k] = c[k] || null; });
 }
 function mapCustomerFromDb(r) { return { ...r }; }
 
@@ -548,6 +566,7 @@ function mapContractorToDb(c) {
   // `files` chỉ ghi khi đã được tải/chỉnh sửa (mảng). Danh sách nhà thầu không tải cột này,
   // nếu ghi [] mặc định sẽ XÓA MẤT file hợp đồng đang lưu trên Supabase.
   if (Array.isArray(c.files)) p.files = c.files;
+  addPartnerCols(p, c, ['pic', 'sdt']);
   if (c.id) p.id = c.id; return p;
 }
 function mapContractorFromDb(r) { return { ...r }; }
@@ -685,6 +704,39 @@ function generateNextBillVit(offset) {
 }
 
 /* ============================================================
+   ĐỐI TÁC — 1 công ty vừa là khách hàng vừa là nhà thầu (nhà cung cấp)
+   Vẫn là 2 hồ sơ ở 2 bảng; trigger trên Supabase tự tạo/đồng bộ hồ sơ bên kia.
+   ============================================================ */
+function partnerSupported() { return state.useSupabase && !state.partnerMissing; }
+function partnerTag(rec) { return rec.la_doi_tac ? '<span class="tag-partner">Đối tác</span>' : ''; }
+// Điền ô tick + khóa các ô cần cột mới khi kho chưa hỗ trợ. fields = { id ô nhập: tên cột }
+function fillPartnerForm(checkId, fields, rec) {
+  const ok = partnerSupported();
+  const box = document.getElementById(checkId);
+  box.checked = !!(rec && rec.la_doi_tac);
+  box.disabled = !ok;
+  const note = box.closest('.check-row').querySelector('.partner-note');
+  note.hidden = ok;
+  note.textContent = ok ? '' : 'Chưa dùng được: cần chạy file nang_cap_2026-12-17_doi_tac.sql trên Supabase.';
+  Object.keys(fields).forEach(id => {
+    const el = document.getElementById(id);
+    el.value = (rec && rec[fields[id]]) || '';
+    el.disabled = !ok;
+  });
+}
+function readPartnerForm(target, checkId, fields) {
+  if (!partnerSupported()) return target;
+  target.la_doi_tac = document.getElementById(checkId).checked;
+  Object.keys(fields).forEach(id => { target[fields[id]] = document.getElementById(id).value.trim(); });
+  return target;
+}
+const CUSTOMER_PARTNER_FIELDS = { customerSTK: 'stk', customerNganHang: 'ten_ngan_hang' };
+const CONTRACTOR_PARTNER_FIELDS = { contractorPIC: 'pic', contractorSDT: 'sdt' };
+function partnerDeleteNote(rec, otherName) {
+  return rec && rec.la_doi_tac ? ' Đây là Đối tác: hồ sơ bên ' + otherName + ' vẫn được giữ.' : '';
+}
+
+/* ============================================================
    CUSTOMER MODULE
    ============================================================ */
 function customerLabel(c) { return c.ten_kh + (c.ma_kh ? ' (' + c.ma_kh + ')' : ''); }
@@ -742,7 +794,7 @@ function renderCustomerTable(q) {
   tbody.innerHTML = list.map(c => `
     <tr>
       <td class="cell-bill">${escHtml(c.ma_kh)}</td>
-      <td>${escHtml(c.ten_kh)}</td>
+      <td>${escHtml(c.ten_kh)}${partnerTag(c)}</td>
       <td class="cell-muted">${escHtml(c.pic||'—')}</td>
       <td>${escHtml(c.sdt||'—')}</td>
       <td class="cell-muted">${escHtml(c.dia_chi||'—')}</td>
@@ -760,7 +812,8 @@ function renderCustomerTable(q) {
   tbody.querySelectorAll('[data-edit-c]').forEach(b => b.addEventListener('click', () => openCustomerForm(b.dataset.editC)));
   tbody.querySelectorAll('[data-del-c]').forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.delC;
-    askConfirm(state.orders.some(o => o.khach_hang_id === id) ? 'Khách hàng đang có đơn hàng. Vẫn xóa?' : 'Xóa khách hàng này?', async () => {
+    const note = partnerDeleteNote(state.customers.find(x => x.id === id), 'Nhà cung cấp');
+    askConfirm((state.orders.some(o => o.khach_hang_id === id) ? 'Khách hàng đang có đơn hàng. Vẫn xóa?' : 'Xóa khách hàng này?') + note, async () => {
       await DB.deleteCustomer(id); await reloadCustomers(); showToast('Đã xóa khách hàng.', 'success');
     });
   }));
@@ -785,6 +838,7 @@ function openCustomerForm(id) {
     document.getElementById('customerId').value = '';
     document.getElementById('customerMaKH').value = 'KH' + pad(state.customers.length + 1, 4);
   }
+  fillPartnerForm('customerDoiTac', CUSTOMER_PARTNER_FIELDS, id ? state.customers.find(x => x.id === id) : null);
   refreshCustomerTemplateBox(id || null);
   openModal('customerModalOverlay');
 }
@@ -796,6 +850,7 @@ async function saveCustomer() {
   const sdt = document.getElementById('customerSDT').value.trim();
   if (!maKH || !ten || !sdt) { showToast('Vui lòng điền đầy đủ các trường bắt buộc (*).', 'error'); return; }
   const c = { id: state.editingCustomerId || undefined, ma_kh: maKH, ten_kh: ten, pic: document.getElementById('customerPIC').value.trim(), sdt, dia_chi: document.getElementById('customerDiaChi').value.trim(), mst: document.getElementById('customerMST').value.trim() };
+  readPartnerForm(c, 'customerDoiTac', CUSTOMER_PARTNER_FIELDS);
   try {
     if (state.editingCustomerId) {
       const ex = state.customers.find(x => x.id === state.editingCustomerId);
@@ -806,7 +861,8 @@ async function saveCustomer() {
   } catch(e) { console.error(e); showToast('Lỗi khi lưu khách hàng: ' + friendlyError(e), 'error'); }
 }
 
-async function reloadCustomers() { await reloadTables(['customers']); }
+// Tải cả 2 bảng: hồ sơ đối tác bên kia được máy chủ cập nhật cùng lúc
+async function reloadCustomers() { await reloadTables(['customers', 'contractors']); }
 
 /* ============================================================
    CONTRACTOR MODULE (Nhà Thầu)
@@ -870,7 +926,7 @@ function renderContractorTable(q) {
     return `
     <tr>
       <td class="cell-bill">${escHtml(c.ma_nha_thau)}</td>
-      <td>${escHtml(c.ten_nha_thau)}</td>
+      <td>${escHtml(c.ten_nha_thau)}${partnerTag(c)}</td>
       <td class="cell-muted">${escHtml(c.mst||'—')}</td>
       <td class="cell-muted">${escHtml(c.loai_hinh||'—')}</td>
       <td class="cell-muted">${c.ky_doi_soat ? escHtml(c.ky_doi_soat) + ' ngày' : '—'}</td>
@@ -895,7 +951,7 @@ function renderContractorTable(q) {
     const contractor = state.contractors.find(x => x.id === id);
     const linked = state.orders.some(o => o.nha_thau_id === id) || state.reconciliations.some(r => r.nha_thau_id === id)
       || state.documents.some(d => d.phan_loai === 'Nhà thầu' && d.doi_tac_id === id);
-    askConfirm(linked ? 'Nhà thầu đang có đơn hàng, bảng kê hoặc tài liệu liên quan. Vẫn xóa?' : 'Xóa nhà thầu này?', async () => {
+    askConfirm((linked ? 'Nhà thầu đang có đơn hàng, bảng kê hoặc tài liệu liên quan. Vẫn xóa?' : 'Xóa nhà thầu này?') + partnerDeleteNote(contractor, 'Khách hàng'), async () => {
       let files = [];
       try { files = contractor ? await DB.loadContractorFiles(contractor) : []; } catch(e) { console.warn('Không tải được danh sách file để dọn Storage:', e); }
       const paths = files.filter(f => f.path).map(f => f.path);
@@ -1090,6 +1146,7 @@ async function openContractorForm(id) {
     document.getElementById('contractorMa').value = 'NT' + pad(state.contractors.length + 1, 4);
     document.getElementById('contractorLoaiHinh').value = 'Vận tải';
   }
+  fillPartnerForm('contractorDoiTac', CONTRACTOR_PARTNER_FIELDS, id ? state.contractors.find(x => x.id === id) : null);
   renderContractorFileList();
   openModal('contractorModalOverlay');
 }
@@ -1121,9 +1178,11 @@ async function viewContractor(id) {
   document.getElementById('contractorViewContent').innerHTML = `
     <div class="view-grid">
       <div class="view-item"><span class="view-label">Mã Nhà Thầu</span><span class="view-value">${escHtml(c.ma_nha_thau)}</span></div>
-      <div class="view-item"><span class="view-label">Tên Nhà Thầu</span><span class="view-value">${escHtml(c.ten_nha_thau)}</span></div>
+      <div class="view-item"><span class="view-label">Tên Nhà Thầu</span><span class="view-value">${escHtml(c.ten_nha_thau)}${partnerTag(c)}</span></div>
       <div class="view-item"><span class="view-label">Mã Số Thuế</span><span class="view-value">${escHtml(c.mst||'—')}</span></div>
       <div class="view-item"><span class="view-label">Loại Hình</span><span class="view-value">${escHtml(c.loai_hinh||'—')}</span></div>
+      <div class="view-item"><span class="view-label">PIC</span><span class="view-value">${escHtml(c.pic||'—')}</span></div>
+      <div class="view-item"><span class="view-label">Số Điện Thoại</span><span class="view-value">${escHtml(c.sdt||'—')}</span></div>
       <div class="view-item full"><span class="view-label">Địa Chỉ</span><span class="view-value">${escHtml(c.dia_chi||'—')}</span></div>
       <div class="view-item"><span class="view-label">Số Tài Khoản</span><span class="view-value">${escHtml(c.stk||'—')}</span></div>
       <div class="view-item"><span class="view-label">Ngân Hàng</span><span class="view-value">${escHtml(c.ten_ngan_hang||'—')}</span></div>
@@ -1160,6 +1219,7 @@ async function saveContractor() {
     ky_doi_soat: kyDoiSoat,
     files: state.pendingContractorFiles
   };
+  readPartnerForm(c, 'contractorDoiTac', CONTRACTOR_PARTNER_FIELDS);
   try {
     if (state.editingContractorId) {
       const ex = state.contractors.find(x => x.id === state.editingContractorId);
@@ -1176,7 +1236,7 @@ async function saveContractor() {
 }
 
 async function reloadContractors() {
-  await reloadTables(['contractors']);
+  await reloadTables(['contractors', 'customers']);
   if (state.currentView === 'contractors') prefetchContractorFiles();
 }
 

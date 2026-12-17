@@ -595,6 +595,10 @@
     <form id="customerForm" class="modal-body">
       <input type="hidden" id="customerId">
       <div class="form-grid-1">
+        <label class="check-row">
+          <input type="checkbox" id="customerDoiTac">
+          <span><b>Đối tác</b> — vừa là Khách hàng vừa là Nhà cung cấp; thông tin hiện ở cả hai danh sách<span class="partner-note" hidden></span></span>
+        </label>
         <div class="form-field">
           <label>Mã Khách Hàng <span class="req">*</span></label>
           <input type="text" id="customerMaKH" required placeholder="VD: KH0001">
@@ -618,6 +622,14 @@
         <div class="form-field">
           <label>Mã Số Thuế</label>
           <input type="text" id="customerMST" placeholder="Mã số thuế doanh nghiệp">
+        </div>
+        <div class="form-field">
+          <label>Số Tài Khoản Ngân Hàng</label>
+          <input type="text" id="customerSTK" placeholder="VD: 0071001234567">
+        </div>
+        <div class="form-field">
+          <label>Tên Ngân Hàng</label>
+          <input type="text" id="customerNganHang" placeholder="VD: Vietcombank - CN Tân Bình">
         </div>
         <div class="form-field" id="customerTemplateBox" hidden>
           <label>Mẫu Bảng Kê Riêng</label>
@@ -648,6 +660,10 @@
     <form id="contractorForm" class="modal-body">
       <input type="hidden" id="contractorId">
       <div class="form-grid-1">
+        <label class="check-row" style="grid-column:1/-1;">
+          <input type="checkbox" id="contractorDoiTac">
+          <span><b>Đối tác</b> — vừa là Khách hàng vừa là Nhà cung cấp; thông tin hiện ở cả hai danh sách<span class="partner-note" hidden></span></span>
+        </label>
         <div class="form-field">
           <label>Mã Nhà Thầu <span class="req">*</span></label>
           <input type="text" id="contractorMa" required placeholder="VD: NT0001">
@@ -667,6 +683,14 @@
             <option value="Kho vận">Kho vận</option>
             <option value="Khác">Khác</option>
           </select>
+        </div>
+        <div class="form-field">
+          <label>PIC (Người Phụ Trách)</label>
+          <input type="text" id="contractorPIC" placeholder="Tên người phụ trách">
+        </div>
+        <div class="form-field">
+          <label>Số Điện Thoại</label>
+          <input type="tel" id="contractorSDT" placeholder="09xxxxxxxx">
         </div>
         <div class="form-field" style="grid-column:1/-1;">
           <label>Địa Chỉ</label>
@@ -1310,5 +1334,7 @@
 <script src="../shared/menu.js"></script>  <!-- danh sách menu dùng chung — phải đứng trước menu-vd.js và script.js -->
 <script src="menu-vd.js"></script>        <!-- dựng thanh menu từ danh sách trên — phải đứng trước script.js -->
 <script src="script.js"></script>
+<script defer src="../shared/chatbot.js"></script> <!-- trợ lý (chatbot) nổi; bên Vận đơn chỉ hướng dẫn + mở trang -->
+
 </body>
 </html>

@@ -1495,7 +1495,11 @@ function holidayDriverDays(driverCode, trips, info, period){
   const work = trips.filter(t=>!isNoWorkTrip(t) && holidayNameOf(t.date));
   const driver = driverByCode(driverCode);
   const rest = !driver ? [] : holidayDatesOf(period)
-    .filter(date=>!work.some(t=>t.date===date) && holidayEmployed(driver, date) && state.trips.some(t=>t.date===date))
+    // 15/12/2026 (người dùng yêu cầu): CHỈ tính Lương nghỉ lễ khi kế hoạch có dòng "Nghỉ" của chính lái xe
+    // đó đúng ngày lễ. Không có dòng nào = lái xe không thuộc kế hoạch (VD đã nghỉ việc) → không trả,
+    // không tự gắn vào dòng ngày khác.
+    .filter(date=>!work.some(t=>t.date===date) && holidayEmployed(driver, date)
+      && state.trips.some(t=>t.driverCode===driverCode && t.date===date && isOffTrip(t) && t.status!==TRIP_CANCELLED))
     .map(date=>holidayRestDay(driver, date));
   return distinct(work.map(t=>t.date)).sort().map(date=>{
     const dayTrips = work.filter(t=>t.date===date);
@@ -7596,8 +7600,9 @@ function renderDeductions(){
         || `<tr><td colspan="7" class="empty">Chưa có khoản khấu trừ nào${periodScopeAll?'':' trong kỳ đang xem'}.</td></tr>`}
       </tbody></table></div>`;
 }
-function openDeductionModal(rec){
-  const d = rec || { date: defaultEntryDate(null), type: DEDUCTION_TYPES[0] };
+function openDeductionModal(rec, prefill){
+  // prefill: dữ liệu điền sẵn khi THÊM MỚI (chatbot dùng) — người dùng vẫn phải tự bấm Lưu.
+  const d = rec || Object.assign({ date: defaultEntryDate(null), type: DEDUCTION_TYPES[0] }, prefill||{});
   openModal(`<h3>${rec?'Sửa khoản khấu trừ':'Thêm khoản khấu trừ'}</h3>
     <div class="modal-grid">
       ${ERROR_SLOT}
@@ -10117,6 +10122,34 @@ if(SUPABASE_ENABLED && !Auth.isLoggedIn()){
   render();
   initStorage();
 }
+
+/* =============================================================================
+   CẦU NỐI CHO CHATBOT (shared/chatbot.js) — chỉ CHO ĐỌC / MỞ FORM, không có hàm ghi dữ liệu trực tiếp.
+   Chatbot không bao giờ tự lưu: "thêm chuyến/khấu trừ" chỉ mở form điền sẵn, người dùng tự bấm Lưu
+   (nên mọi kiểm tra cũ — kỳ đã chốt, thiếu trường… — vẫn chạy y như khi nhập tay).
+   ============================================================================= */
+window.VT_APP = {
+  state: ()=>state,
+  period: ()=>appPeriod,
+  setPeriod: p=>setPeriod(p),
+  section: ()=>currentSection,
+  sectionIds: ()=>Object.keys(SECTIONS),
+  setSection: id=>{ filters.trips.focus = null; setSection(id); },
+  isAdmin: ()=>Auth.isAdmin(),
+  email: ()=>Auth.currentEmail(),
+  canPayroll: action=>Auth.payrollCan(action),
+  payrollReady: ()=>Auth.payrollPermReady(),
+  getPeriod, todayISO, periodLabelVi, isPeriodLocked,
+  payrollRows: p=>payrollRows(p),
+  driverByCode, vehicleByPlate, customerByCode,
+  openTripForm: prefill=>openTripModal(null, prefill),
+  openDeductionForm: prefill=>openDeductionModal(null, prefill),
+  guideHtml: ()=>renderGuide(),
+  // fetch kèm token đăng nhập hiện tại; tự làm mới token nếu hết hạn (như mọi request khác của app)
+  authFetch: (url, init)=>Auth.withAuthRetry(()=>fetch(url, Object.assign({}, init, {
+    headers: Object.assign({}, (init||{}).headers, { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer '+Auth.accessToken() }),
+  }))),
+};
 
 /* =============================================================================
    GIAO DIỆN — dựng khung "clean SaaS dashboard" cho index.html (body.ui2)

@@ -517,6 +517,9 @@ body.auth-login .login-screen{display:flex;}
 .check-row b{color:var(--color-text);}
 .check-row input{width:16px;height:16px;margin-top:1px;flex:none;accent-color:var(--color-primary);}
 .check-row:has(input:checked){border-color:var(--color-primary);background:var(--color-primary-light);}
+.partner-note{display:block;color:var(--color-text);}
+.partner-note[hidden]{display:none;}
+.tag-partner{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:999px;background:var(--color-primary-light);color:var(--color-primary);font-size:11px;font-weight:600;white-space:nowrap;}
 .no-access{min-height:60vh;justify-content:center;}
 
 @media(max-width:560px){
